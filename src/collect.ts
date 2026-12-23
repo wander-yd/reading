@@ -1,0 +1,95 @@
+// Reads the backup and EPUB folders from disk. Nothing in either folder is changed.
+import { createHash } from "node:crypto";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { latestByHash, parseBackup, BookState } from "./lithium";
+import { parseEpub } from "./epub";
+import { percentRead } from "./progress";
+import { Entry } from "./log";
+
+/** Remembers each EPUB's MD5 so unchanged files are not hashed again. */
+export type HashCache = Record<string, { size: number; mtime: number; md5: string }>;
+
+export interface Collected {
+  entries: Entry[];
+  /** Opened books for which no EPUB was found. */
+  unmatched: number;
+  warnings: string[];
+  cache: HashCache;
+}
+
+async function findFiles(dir: string, extension: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const item of await readdir(dir, { withFileTypes: true })) {
+    if (item.name.startsWith(".")) continue;
+    const path = join(dir, item.name);
+    if (item.isDirectory()) found.push(...(await findFiles(path, extension).catch(() => [])));
+    else if (item.name.toLowerCase().endsWith(extension)) found.push(path);
+  }
+  return found.sort();
+}
+
+export function localDate(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+export async function collect(backupDir: string, epubDir: string, oldCache: HashCache): Promise<Collected> {
+  const warnings: string[] = [];
+
+  const backups = await findFiles(backupDir, ".libak");
+  if (!backups.length) throw new Error(`資料夾裡沒有 .libak 備份檔：${backupDir}`);
+  const states: BookState[] = [];
+  let readable = 0;
+  for (const path of backups) {
+    try {
+      states.push(...parseBackup(await readFile(path)));
+      readable++;
+    } catch (error) {
+      warnings.push(`讀不了備份 ${path}：${(error as Error).message}`);
+    }
+  }
+  if (!readable) throw new Error(warnings.join("\n"));
+  const books = latestByHash(states);
+
+  const cache: HashCache = {};
+  const epubs = new Map<string, string>();
+  for (const path of await findFiles(epubDir, ".epub")) {
+    try {
+      const { size, mtimeMs: mtime } = await stat(path);
+      let known = oldCache[path];
+      if (!known || known.size !== size || known.mtime !== mtime) {
+        const md5 = createHash("md5").update(await readFile(path)).digest("hex");
+        known = { size, mtime, md5 };
+      }
+      cache[path] = known;
+      epubs.set(known.md5, path);
+    } catch (error) {
+      warnings.push(`讀不了 ${path}：${(error as Error).message}`);
+    }
+  }
+
+  const entries: Entry[] = [];
+  let unmatched = 0;
+  for (const state of books.values()) {
+    const path = epubs.get(state.hash);
+    if (!path) {
+      unmatched++;
+      continue;
+    }
+    try {
+      const book = parseEpub(await readFile(path));
+      entries.push({
+        id: state.hash,
+        title: book.title || path.replace(/^.*[\\/]/, "").replace(/\.epub$/i, ""),
+        author: book.author,
+        percent: percentRead(book, state.url, state.position),
+        lastRead: localDate(state.lastOpened),
+      });
+    } catch (error) {
+      warnings.push(`讀不了 ${path}：${(error as Error).message}`);
+    }
+  }
+  return { entries, unmatched, warnings, cache };
+}
