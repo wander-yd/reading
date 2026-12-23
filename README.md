@@ -6,9 +6,11 @@ Obsidian 外掛（只支援桌面版）。它讀 [Lithium](https://play.google.c
 
 ## 安裝
 
-1. 在 vault 裡建立 `.obsidian/plugins/reading-log/`。
-2. 放進 `manifest.json` 和 `main.js`。
-3. 在 Obsidian 的「第三方外掛」啟用 Reading Log。
+用 [BRAT](https://github.com/TfTHacker/obsidian42-brat)：執行「BRAT: Add a beta plugin for testing」，輸入
+`wander-yd/reading`，然後啟用 Reading Log。
+
+手動安裝：從最新的 release 下載 `manifest.json` 和 `main.js`，放進 vault 的
+`.obsidian/plugins/reading-log/`。
 
 ## 使用
 
@@ -42,3 +44,5 @@ npm install
 npm test
 npm run build
 ```
+
+發新版：改 `manifest.json` 的版本號，建置後開一個同名 tag 的 release，附上 `manifest.json` 和 `main.js`。
