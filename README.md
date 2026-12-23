@@ -45,4 +45,4 @@ npm test
 npm run build
 ```
 
-發新版：改 `manifest.json` 的版本號，建置後開一個同名 tag 的 release，附上 `manifest.json` 和 `main.js`。
+發新版：改 `manifest.json` 的版本號，推上去後到 GitHub 的 Actions > Release 按「Run workflow」。
