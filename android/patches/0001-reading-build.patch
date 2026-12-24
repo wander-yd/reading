@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index da84d0d..0b1aa71 100644
+index da84d0d..dfbb2c9 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -105,8 +105,8 @@ android {
@@ -13,7 +13,7 @@ index da84d0d..0b1aa71 100644
              isMinifyEnabled = false
              // Physical 64-bit ARM phones only; dropping the other ABIs trims ~45 MB from the Play APK.
              ndk {
-@@ -118,6 +118,9 @@ android {
+@@ -118,7 +118,14 @@ android {
          // APK is ~25 MB for fast transfer over slow links.
          create("devOptimized") {
              initWith(getByName("dev"))
@@ -21,8 +21,13 @@ index da84d0d..0b1aa71 100644
 +            // draws them slower than the one people install.
 +            isDebuggable = false
              isMinifyEnabled = true
++            // The same key every time, so an update installs over the last one.
++            if (releaseKeystoreFile != null) {
++                signingConfig = signingConfigs.getByName("release")
++            }
              isShrinkResources = true
              matchingFallbacks += listOf("release", "debug")
+             proguardFiles(
 diff --git a/app/src/dev/res/values/strings.xml b/app/src/dev/res/values/strings.xml
 index 48cf6c3..2dbcd1f 100644
 --- a/app/src/dev/res/values/strings.xml
@@ -65,8 +70,56 @@ index 04db8f3..4a0f74d 100644
              android:targetClass="com.chmouel.liseur.MainActivity" />
      </shortcut>
  </shortcuts>
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/settings/AppSettings.kt b/app/src/main/kotlin/com/chmouel/liseur/data/settings/AppSettings.kt
+index 3874f78..a796e92 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/settings/AppSettings.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/settings/AppSettings.kt
+@@ -109,7 +109,7 @@ enum class VolumeKeyMode(val id: String) {
+     }
+ 
+     companion object {
+-        val Default = ON
++        val Default = OFF
+ 
+         fun fromId(id: String?): VolumeKeyMode = entries.firstOrNull { it.id == id } ?: Default
+     }
+@@ -174,11 +174,14 @@ enum class TapZones(val id: String) {
+ object TapSideWidth {
+     const val WIDE = 0
+ 
++    /** Thirds: back, menu, forward. */
++    const val DEFAULT = 30
++
+     /** The slider's stops, narrowest first, ending on [WIDE]. */
+     val STOPS = listOf(10, 15, 20, 25, 30, 35, WIDE)
+ 
+-    /** A stored value that is not a stop reads as [WIDE]. */
+-    fun sanitize(value: Int?): Int = value?.takeIf { it in STOPS } ?: WIDE
++    /** A stored value that is not a stop reads as [DEFAULT]. */
++    fun sanitize(value: Int?): Int = value?.takeIf { it in STOPS } ?: DEFAULT
+ }
+ 
+ /**
+@@ -187,7 +190,7 @@ object TapSideWidth {
+  */
+ data class TapLayout(
+     val zones: TapZones = TapZones.Default,
+-    val sideWidth: Int = TapSideWidth.WIDE,
++    val sideWidth: Int = TapSideWidth.DEFAULT,
+ )
+ 
+ /** App-wide reader settings about the screen itself, bundled for the reader. */
+@@ -409,7 +412,7 @@ data class AppSettings(
+     val cardStamp: CardStamp? = null,
+     val volumeKeyMode: VolumeKeyMode = VolumeKeyMode.Default,
+     val tapZones: TapZones = TapZones.Default,
+-    val tapSideWidth: Int = TapSideWidth.WIDE,
++    val tapSideWidth: Int = TapSideWidth.DEFAULT,
+     val pinchToResize: Boolean = true,
+     val edgeBrightness: EdgeBrightness = EdgeBrightness.Default,
+     val readerOrientation: ReaderOrientation = ReaderOrientation.Default,
 diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/settings/ReaderPrefs.kt b/app/src/main/kotlin/com/chmouel/liseur/data/settings/ReaderPrefs.kt
-index 0776a77..393b7d2 100644
+index 0776a77..32ba739 100644
 --- a/app/src/main/kotlin/com/chmouel/liseur/data/settings/ReaderPrefs.kt
 +++ b/app/src/main/kotlin/com/chmouel/liseur/data/settings/ReaderPrefs.kt
 @@ -749,7 +749,7 @@ enum class PageTurnStyle(val id: String) {
@@ -78,6 +131,48 @@ index 0776a77..393b7d2 100644
  
          fun fromId(id: String?): PageTurnStyle = entries.firstOrNull { it.id == id } ?: Default
      }
+@@ -992,7 +992,7 @@ sealed class TypographyRange(
+          */
+         val PAGE_MARGINS = Slider(min = 0.0, max = 4.0, increment = 0.25, snapsStoredValues = false)
+ 
+-        /** Top and bottom Compose margins in dp, where null keeps the 12 dp default. */
++        /** Top and bottom Compose margins in dp, where null keeps the 20 dp default. */
+         val VERTICAL_MARGINS = Slider(min = 0.0, max = 64.0, increment = 4.0)
+ 
+         val LETTER_SPACING = Slider(min = 0.0, max = 0.25, increment = 0.01)
+@@ -1173,8 +1173,8 @@ sealed interface BrightnessOverride {
+  *   size. A reader who has not chosen one gets [DEFAULT_FONT_SIZE].
+  * @param lineHeight Line height multiplier (1.0–2.0), null keeps publisher styles.
+  * @param pageMargins Page margin multiplier (0.0–4.0), null keeps publisher styles.
+- * @param topMargin Top page margin in dp (0–64), null keeps the 12 dp default.
+- * @param bottomMargin Bottom page margin in dp (0–64), null keeps the 12 dp default.
++ * @param topMargin Top page margin in dp (0–64), null keeps the 20 dp default.
++ * @param bottomMargin Bottom page margin in dp (0–64), null keeps the 20 dp default.
+  * @param syncVerticalMargins Whether top and bottom margins move together.
+  * @param brightness Screen brightness override 0.0–1.0, null follows the system.
+  * @param pageTurnStyle How a tapped page gets out of the way.
+@@ -1295,17 +1295,16 @@ data class ReaderPrefs(
+         /**
+          * Which slider position a reader who never chose a size starts on.
+          *
+-         * The publisher's own size (1.0) read too small for most people,
+-         * so the default sits a few notches above it, at about 134%. It is
+-         * one of the slider's own positions, computed the way
++         * The position closest to the publisher's own size, about 102%. It
++         * is one of the slider's own positions, computed the way
+          * `PinchResize.sizeAt` computes them, so the first pinch or drag
+          * moves one notch instead of first snapping onto the scale.
+          */
+-        const val DEFAULT_FONT_SIZE_POSITION = 7
++        const val DEFAULT_FONT_SIZE_POSITION = 4
+         const val DEFAULT_FONT_SIZE = MIN_FONT_SIZE +
+             DEFAULT_FONT_SIZE_POSITION * ((MAX_FONT_SIZE - MIN_FONT_SIZE) / (FONT_SIZE_POSITIONS - 1))
+ 
+-        const val DEFAULT_VERTICAL_MARGIN_DP = 12.0
++        const val DEFAULT_VERTICAL_MARGIN_DP = 20.0
+     }
+ }
+ 
 diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt
 index ac79413..860ba05 100644
 --- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt
@@ -110,6 +205,23 @@ index ac79413..860ba05 100644
              }
              return entries.firstOrNull {
                  it.tag != null && Locale.forLanguageTag(it.tag).language == locale.language
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/settings/AppSettingsRepositoryTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/settings/AppSettingsRepositoryTest.kt
+index f0bb098..7542820 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/data/settings/AppSettingsRepositoryTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/data/settings/AppSettingsRepositoryTest.kt
+@@ -235,9 +235,9 @@ class AppSettingsRepositoryTest {
+     }
+ 
+     @Test
+-    fun `volume key mode is on by default`() = runTest {
+-        assertEquals(VolumeKeyMode.ON, AppSettings().volumeKeyMode)
+-        assertEquals(VolumeKeyMode.ON, AppSettingsRepository(store()).settings.first().volumeKeyMode)
++    fun `volume key mode is off by default`() = runTest {
++        assertEquals(VolumeKeyMode.OFF, AppSettings().volumeKeyMode)
++        assertEquals(VolumeKeyMode.OFF, AppSettingsRepository(store()).settings.first().volumeKeyMode)
+     }
+ 
+     @Test
 diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/settings/PageTurnStyleTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/settings/PageTurnStyleTest.kt
 index f55721e..09df287 100644
 --- a/app/src/test/kotlin/com/chmouel/liseur/data/settings/PageTurnStyleTest.kt
@@ -131,6 +243,74 @@ index f55721e..09df287 100644
 -        assertEquals(PageTurnStyle.NONE, pageTurnStyleFrom(stored = null, legacyAnimation = null))
 +    fun `a store without a page turn preference defaults to the slide`() {
 +        assertEquals(PageTurnStyle.SLIDE, pageTurnStyleFrom(stored = null, legacyAnimation = null))
+     }
+ 
+     @Test
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/settings/TapZonesTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/settings/TapZonesTest.kt
+index 349135e..972eb02 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/data/settings/TapZonesTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/data/settings/TapZonesTest.kt
+@@ -39,10 +39,10 @@ class TapZonesTest {
+     }
+ 
+     @Test
+-    fun `a stored side width that is not a stop reads as the original layout`() {
+-        assertEquals(TapSideWidth.WIDE, TapSideWidth.sanitize(null))
+-        assertEquals(TapSideWidth.WIDE, TapSideWidth.sanitize(17))
+-        assertEquals(TapSideWidth.WIDE, TapSideWidth.sanitize(-5))
++    fun `a stored side width that is not a stop reads as the default`() {
++        assertEquals(TapSideWidth.DEFAULT, TapSideWidth.sanitize(null))
++        assertEquals(TapSideWidth.DEFAULT, TapSideWidth.sanitize(17))
++        assertEquals(TapSideWidth.DEFAULT, TapSideWidth.sanitize(-5))
+         assertEquals(15, TapSideWidth.sanitize(15))
+     }
+ }
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/settings/TypographyRangeTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/settings/TypographyRangeTest.kt
+index 6bf3adb..fa13bb1 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/data/settings/TypographyRangeTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/data/settings/TypographyRangeTest.kt
+@@ -99,9 +99,9 @@ class TypographyRangeTest {
+     fun `tying vertical margins together keeps equal values and averages the rest`() {
+         assertEquals(24.0 to 24.0, syncedVerticalMargins(24.0, 24.0))
+         assertEquals(32.0 to 32.0, syncedVerticalMargins(20.0, 44.0))
+-        // An unset side counts as the 12 dp default: (12 + 36) / 2.
+-        assertEquals(24.0 to 24.0, syncedVerticalMargins(null, 36.0))
+-        assertEquals(24.0 to 24.0, syncedVerticalMargins(36.0, null))
++        // An unset side counts as the 20 dp default: (20 + 36) / 2.
++        assertEquals(28.0 to 28.0, syncedVerticalMargins(null, 36.0))
++        assertEquals(28.0 to 28.0, syncedVerticalMargins(36.0, null))
+         assertEquals(null to null, syncedVerticalMargins(null, null))
+     }
+ 
+@@ -109,10 +109,10 @@ class TypographyRangeTest {
+     fun `vertical page margins are the padding in a paged book and none in a scrolled one`() {
+         val css = ReadingCss.Default
+         assertEquals(20.0 to 36.0, verticalPageMargins(false, css, 20.0, 36.0))
+-        assertEquals(12.0 to 36.0, verticalPageMargins(false, css, null, 36.0))
++        assertEquals(20.0 to 36.0, verticalPageMargins(false, css, null, 36.0))
+         assertNull(verticalPageMargins(true, css, 20.0, 36.0))
+         // A book that cannot be reshaped holds the default whatever is stored.
+-        assertEquals(12.0 to 12.0, verticalPageMargins(false, ReadingCss.Unsupported, 20.0, 36.0))
++        assertEquals(20.0 to 20.0, verticalPageMargins(false, ReadingCss.Unsupported, 24.0, 36.0))
+     }
+ 
+     @Test
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/settings/VolumeKeyModeTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/settings/VolumeKeyModeTest.kt
+index aded4cd..2a7fd6b 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/data/settings/VolumeKeyModeTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/data/settings/VolumeKeyModeTest.kt
+@@ -14,10 +14,10 @@ class VolumeKeyModeTest {
+     }
+ 
+     @Test
+-    fun `an unknown id uses the existing forward-first behavior`() {
+-        assertEquals(VolumeKeyMode.ON, VolumeKeyMode.Default)
+-        assertEquals(VolumeKeyMode.ON, VolumeKeyMode.fromId(null))
+-        assertEquals(VolumeKeyMode.ON, VolumeKeyMode.fromId("sideways"))
++    fun `an unknown id leaves the keys to the volume`() {
++        assertEquals(VolumeKeyMode.OFF, VolumeKeyMode.Default)
++        assertEquals(VolumeKeyMode.OFF, VolumeKeyMode.fromId(null))
++        assertEquals(VolumeKeyMode.OFF, VolumeKeyMode.fromId("sideways"))
      }
  
      @Test
