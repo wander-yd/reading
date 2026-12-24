@@ -84,7 +84,7 @@
         <item quantity="other">備份已儲存，包含 %1$d 個自訂字型。</item>
     </plurals>
     <plurals name="settings_backup_restored_fonts">
-        <item quantity="other">已恢復 %1$d 個字型。</item>
+        <item quantity="other">已還原 %1$d 個字型。</item>
     </plurals>
     <plurals name="settings_backup_already_installed">
         <item quantity="other">%1$d 個字型已存在。</item>
@@ -138,7 +138,7 @@
         <item quantity="other">%1$d 本書無法新增。</item>
     </plurals>
     <plurals name="settings_backup_sessions_restored">
-        <item quantity="other">已恢復 %1$d 條閱讀記錄。</item>
+        <item quantity="other">已還原 %1$d 條閱讀記錄。</item>
     </plurals>
     <plurals name="annotations_backup_mark_count">
         <item quantity="other">%d 條標註</item>
@@ -165,10 +165,10 @@
         <item quantity="other">新增 %1$d 本書</item>
     </plurals>
     <plurals name="settings_backup_positions_preview">
-        <item quantity="other">%1$d 個閱讀位置。恢復會用已儲存的位置替換目前位置。</item>
+        <item quantity="other">%1$d 個閱讀位置。還原會用已儲存的位置替換目前位置。</item>
     </plurals>
     <plurals name="settings_backup_positions_restored">
-        <item quantity="other">已恢復 %1$d 個閱讀位置。</item>
+        <item quantity="other">已還原 %1$d 個閱讀位置。</item>
     </plurals>
     <plurals name="annotations_backup_matched_books">
         <item quantity="other">%d 本書在此書庫中。</item>
@@ -178,7 +178,7 @@
     <string name="sort_author">作者</string>
     <string name="sort_added">最近新增</string>
     <string name="sort_normal">反向排序</string>
-    <string name="sort_reversed">恢復預設順序</string>
+    <string name="sort_reversed">還原預設順序</string>
     <string name="add_book">新增圖書</string>
     <string name="add_folder">新增資料夾</string>
     <string name="add_books">新增圖書</string>
@@ -237,7 +237,7 @@
     <string name="series_rename_taken">已有另一個系列使用該名稱。將其中一個重新命名為另一個會合並二者，而你的伺服器不會這樣做。</string>
     <string name="series_rename_failed">無法重新命名該系列。此操作需要你的書庫伺服器，而且名稱不會被儲存以便稍後傳送。</string>
     <string name="series_clear_numbers">清除自訂卷號</string>
-    <string name="series_clear_numbers_warning">圖書將恢復為伺服器和檔案賦予它們的編號。你手動輸入的編號也會被清除，因為它們無法與重新排序區分開。</string>
+    <string name="series_clear_numbers_warning">圖書將還原為伺服器和檔案賦予它們的編號。你手動輸入的編號也會被清除，因為它們無法與重新排序區分開。</string>
     <string name="series_clear_numbers_confirm">清除</string>
     <string name="done">完成</string>
     <string name="series_actions">系列操作</string>
@@ -257,8 +257,8 @@
     <string name="series_assign_remove">移出所屬系列</string>
     <string name="series_assign_none">沒有匹配「%s」的系列。</string>
     <string name="series_assign_volume">卷號（可選）</string>
-    <string name="series_assign_reset">恢復原始系列</string>
-    <string name="series_assign_reset_shared">為所有人恢復該系列</string>
+    <string name="series_assign_reset">還原原始系列</string>
+    <string name="series_assign_reset_shared">為所有人還原該系列</string>
     <string name="series_assign_clear_search">清除搜尋</string>
     <string name="series_assign_jump">跳轉到 %s</string>
     <string name="series_assign_selected">已選擇</string>
@@ -284,7 +284,7 @@
     <string name="welcome_more_ways">更多新增方式</string>
     <string name="welcome_connect_library">連線書庫</string>
     <string name="welcome_connect_library_hint">支援 Calibre、BookOrbit、OPDS 等。</string>
-    <string name="welcome_restore_backup">恢復備份</string>
+    <string name="welcome_restore_backup">還原備份</string>
     <string name="welcome_restore_backup_hint">找回你的圖書與設定。</string>
     <string name="welcome_footer_reassurance">你可以稍後再設定同步與進階書源。</string>
     <string name="try_sample_books">試用電子書和有聲書</string>
@@ -378,8 +378,8 @@
     <string name="catch_up">從其他裝置上次讀到的地方繼續</string>
     <string name="catch_up_to_page">繼續到第 %d 頁</string>
     <string name="catch_up_near_page">繼續到第 %d 頁附近</string>
-    <string name="resumed_from_device">已從另一台裝置恢復</string>
-    <string name="resumed_near_page">已恢復到第 %d 頁附近</string>
+    <string name="resumed_from_device">已從另一台裝置還原</string>
+    <string name="resumed_near_page">已還原到第 %d 頁附近</string>
     <string name="remote_age_now">剛剛</string>
     <string name="remote_age_minutes">%d 分鐘前</string>
     <string name="remote_age_hours">%d 小時前</string>
@@ -596,7 +596,7 @@
     <string name="download_all_stopped_cancelled">已停止。已下載的圖書保持不變。</string>
     <string name="download_all_stopped_space">已停止：裝置空間已滿。請釋放一些空間後重新開始，以繼續下載剩餘圖書。</string>
     <string name="download_all_stopped_account">已停止：伺服器帳戶已變更。</string>
-    <string name="server_lost_to_restore">你的伺服器帳戶已登出。儲存的密碼和金鑰在恢復後或新裝置上無法讀取。請重新登入。</string>
+    <string name="server_lost_to_restore">你的伺服器帳戶已登出。儲存的密碼和金鑰在還原後或新裝置上無法讀取。請重新登入。</string>
     <string name="server_sync_identity">以 %1$s 的身份同步進度。其他登入帳號下的閱讀記錄保留在本裝置上。</string>
     <string name="kosync_section">KOReader 同步</string>
     <string name="kosync_summary_custom">配對 KOReader 同步（kosync）伺服器，即可同步已下載圖書的閱讀位置。</string>
@@ -848,7 +848,7 @@
     <string name="reader_highlight_colours_title">標註顏色</string>
     <string name="reader_highlight_colours">可用顏色</string>
     <string name="reader_highlight_colours_help">點選一種顏色即可在標註文段時提供該選項。長按可將其設為預設色（目前為 %1$s）。未選擇顏色時所作的標註使用預設色；筆記使用顏色欄中的第一種顏色。</string>
-    <string name="reader_highlight_colours_none">目前未提供任何顏色，因此標註文段時將使用 %1$s 色。點選一種顏色即可恢復選擇。</string>
+    <string name="reader_highlight_colours_none">目前未提供任何顏色，因此標註文段時將使用 %1$s 色。點選一種顏色即可還原選擇。</string>
     <string name="reader_highlight_state_offered">已提供</string>
     <string name="reader_highlight_state_offered_default">已提供，且為預設色</string>
     <string name="reader_highlight_state_hidden">未提供</string>
@@ -875,16 +875,16 @@
     <string name="reader_spacing_value_none">無</string>
     <string name="reader_spacing_value">+%1$s</string>
     <string name="reader_spacing_customize">自訂數值</string>
-    <string name="reader_spacing_reset">恢復預設</string>
+    <string name="reader_spacing_reset">還原預設</string>
     <string name="reader_pinch_sample">Aa</string>
     <string name="reader_image_viewer">圖片</string>
     <string name="reader_pinch_size">字級 %1$d%%</string>
     <string name="reader_typography_fixed_layout">這本書採用固定版式：頁面由出版商設定，因此這些設定不會改變它們。</string>
-    <string name="reader_typography_not_in_cjk">不適用於中文、日文、韓文或豎排圖書。</string>
+    <string name="reader_typography_not_in_cjk">不適用於中文、日文、韓文或直排圖書。</string>
     <string name="reader_typography_latin_not_in_rtl">斷字以及字距和詞距不適用於從右到左排版的圖書。</string>
-    <string name="reader_typography_latin_not_in_cjk">斷字以及字距和詞距不適用於中文、日文、韓文或豎排圖書。</string>
+    <string name="reader_typography_latin_not_in_cjk">斷字以及字距和詞距不適用於中文、日文、韓文或直排圖書。</string>
     <string name="reader_typography_latin_only">斷字以及字距和詞距適用於從左到右排版的文字。中文、日文、韓文和從右到左排版的圖書會忽略這些設定。</string>
-    <string name="reader_typography_align_scope">中文、日文、韓文和豎排圖書會忽略此設定。</string>
+    <string name="reader_typography_align_scope">中文、日文、韓文和直排圖書會忽略此設定。</string>
     <string name="reader_preview_title">預覽</string>
     <string name="reader_preview_body">同一頁她已經讀了三遍，每讀一遍，房間便彷彿又暗了一分。</string>
     <string name="reader_preview_body_second">外面有人正喚著一條無意回來的狗，而她還是翻過了這一頁。</string>
@@ -947,7 +947,7 @@
     <string name="reader_font_add">新增字型…</string>
     <string name="reader_font_remove">移除 %1$s</string>
     <string name="reader_font_remove_title">移除 %1$s？</string>
-    <string name="reader_font_remove_body">該字型檔案將從 Liseur 中刪除。使用它的圖書暫時回退到預設字型；再次新增同一檔案即可恢復。</string>
+    <string name="reader_font_remove_body">該字型檔案將從 Liseur 中刪除。使用它的圖書暫時回退到預設字型；再次新增同一檔案即可還原。</string>
     <string name="reader_font_remove_confirm">移除</string>
     <string name="reader_font_imported">已新增 %1$s</string>
     <string name="reader_font_already_present">%1$s 已在你的字型列表中</string>
@@ -1121,25 +1121,25 @@
     <string name="books_export_empty">沒有可匯出的離線圖書。</string>
     <string name="books_export_error_library">無法讀取書庫以進行匯出。</string>
     <string name="books_export_error_folder">無法開啟此資料夾進行匯出。請選擇可寫入的資料夾。</string>
-    <string name="settings_backup_title">備份與恢復</string>
+    <string name="settings_backup_title">備份與還原</string>
     <string name="settings_backup_detail">將設定、字型、閱讀進度、筆記和閱讀夥伴摘要儲存為 ZIP 備份。</string>
     <string name="settings_backup_export">建立備份</string>
     <string name="settings_backup_export_detail">建立帶日期的 ZIP 檔案。</string>
-    <string name="settings_backup_restore">恢復備份</string>
+    <string name="settings_backup_restore">還原備份</string>
     <string name="settings_backup_restore_detail">應用前預覽備份。</string>
     <string name="settings_backup_companion_preview">章節摘要：%1$d。將為此書庫中的書籍新增缺失的閱讀夥伴摘要，並保留現有摘要。</string>
     <string name="settings_backup_companion_restored">已新增閱讀夥伴章節摘要：%1$d。</string>
-    <string name="settings_backup_preview_title">恢復此備份？</string>
-    <string name="settings_backup_restore_action">恢復</string>
+    <string name="settings_backup_preview_title">還原此備份？</string>
+    <string name="settings_backup_restore_action">還原</string>
     <string name="settings_backup_annotation_count">筆記：%1$d。</string>
-    <string name="settings_backup_restored_settings">備份已恢復。</string>
+    <string name="settings_backup_restored_settings">備份已還原。</string>
     <string name="settings_backup_error_file">無法開啟或儲存此備份檔案。</string>
     <string name="settings_backup_error_invalid">這不是有效的備份，或檔案已損壞。</string>
     <string name="settings_backup_error_version">此版本的 Liseur 無法讀取該備份。</string>
-    <string name="settings_backup_error_size">此備份過大，無法恢復。</string>
+    <string name="settings_backup_error_size">此備份過大，無法還原。</string>
     <string name="settings_backup_error_storage">無法在裝置儲存中準備備份。</string>
-    <string name="settings_backup_error_restore">無法恢復此備份。</string>
-    <string name="settings_backup_error_partial">備份僅部分恢復成功。</string>
+    <string name="settings_backup_error_restore">無法還原此備份。</string>
+    <string name="settings_backup_error_partial">備份僅部分還原成功。</string>
     <string name="settings_library_help_title">圖書伺服器</string>
     <string name="settings_library_help_body">連線一台圖書伺服器（calibre-web、Komga、liseur-sync 或 OPDS 書庫），即可瀏覽、下載並同步閱讀進度。自訂 OPDS 連線可搭配 KOReader 同步伺服器以同步閱讀位置。\n\nliseur-sync 還能同步僅存在於本機的圖書。你可以在 %1$s 上自建。</string>
     <string name="settings_account_detail">未連線 · Calibre、Komga、OPDS 等</string>
@@ -1223,15 +1223,15 @@
     <string name="annotations_backup_summary">%1$s，分佈在 %2$s</string>
     <string name="annotations_backup_none">尚未有任何標註</string>
     <string name="export_annotations_detail">將每一處標註寫入一個檔案，供你儲存或帶到其他裝置。</string>
-    <string name="import_annotations">恢復</string>
+    <string name="import_annotations">還原</string>
     <string name="import_annotations_detail">從已儲存的檔案中讀回標註。本裝置上已有的內容保持不變。</string>
-    <string name="import_preview_title">恢復此檔案？</string>
+    <string name="import_preview_title">還原此檔案？</string>
     <string name="import_preview_body">%1$s。%2$s 其餘標註將等待對應的圖書。</string>
     <string name="import_preview_none">此檔案中的標註對應的圖書不在本機書庫中。不會發生任何更改。</string>
-    <string name="import_apply">恢復</string>
+    <string name="import_apply">還原</string>
     <string name="export_annotations_done">已匯出 %1$d 條標註，來自 %2$d 本書。</string>
     <string name="export_annotations_empty">尚未有任何標註。</string>
-    <string name="import_annotations_done">已恢復 %1$s。</string>
+    <string name="import_annotations_done">已還原 %1$s。</string>
     <string name="import_annotations_none">該檔案中的每一條標註都已存在於此。</string>
     <string name="annotations_backup_failed">操作失敗：%1$s</string>
     <string name="annotations_backup_failed_unknown">操作失敗。</string>
@@ -1678,7 +1678,7 @@
     <string name="translation_book_switch">傳送書籍資訊</string>
     <string name="translation_book_template">範本</string>
     <string name="translation_book_placeholders">佔位符：{title}、{author}、{language}、{chapter}、{percent}</string>
-    <string name="translation_book_reset">恢復預設範本</string>
+    <string name="translation_book_reset">還原預設範本</string>
     <string name="translation_book_edit">編輯</string>
     <string name="translation_book_example">示例書籍</string>
     <string name="read_aloud_context_switch">傳送書籍上下文</string>
@@ -1695,7 +1695,7 @@
     <string name="translation_options_keep_alive">保持模型載入（Ollama）</string>
     <string name="translation_options_keep_alive_detail">以秒計，或使用 10m、1h 這樣的時長。-1 一直保持載入，0 在每次請求後解除安裝。</string>
     <string name="translation_options_keep_alive_invalid">請輸入秒數，或 10m 這樣的時長。</string>
-    <string name="translation_options_reset">恢復預設值</string>
+    <string name="translation_options_reset">還原預設值</string>
     <string name="translation_settings_test">翻譯一句測試文字</string>
     <string name="translation_settings_saved">已儲存的翻譯</string>
     <plurals name="translation_settings_saved_count">
@@ -1907,11 +1907,11 @@
     <string name="settings_backup_include_connections">包含帳號和密碼</string>
     <string name="settings_backup_connections_replace">此備份將替換已儲存的帳號、服務設定和金鑰。</string>
     <string name="settings_backup_no_connections">此備份不含帳號或密碼。</string>
-    <string name="settings_backup_liseur_sync_exported_notice">此備份包含一個 %1$s 帳號。恢復後請重新配對。</string>
+    <string name="settings_backup_liseur_sync_exported_notice">此備份包含一個 %1$s 帳號。還原後請重新配對。</string>
     <string name="settings_backup_liseur_sync_restored_notice">請重新配對 %1$s 帳號以恢復同步。</string>
     <string name="settings_backup_password_title">備份密碼</string>
     <string name="settings_backup_password_confirm">確認備份密碼</string>
-    <string name="settings_backup_password_export">請設定密碼以加密帳號和憑證，恢復時需要此密碼。閱讀資料、設定、服務地址和字型不會被加密。</string>
+    <string name="settings_backup_password_export">請設定密碼以加密帳號和憑證，還原時需要此密碼。閱讀資料、設定、服務地址和字型不會被加密。</string>
     <string name="settings_backup_password_error">密碼錯誤或加密資料已損壞，請重試。</string>
     <string name="settings_backup_error_credential">此裝置無法讀取儲存的帳號或 KOReader 憑證。請重新登入，或在不包含帳號和密碼的情況下匯出。</string>
 
@@ -2051,9 +2051,9 @@
     <string name="whole_book_storage">保留的譯文：%1$s 句 · %2$s。清理快取時不會刪除。</string>
     <string name="whole_book_backup_include">包含整本書譯文</string>
     <string name="whole_book_backup_unencrypted">即使設定了備份密碼，書籍譯文也不會加密。未完成的書籍及超出備份大小限制的書籍將被跳過。</string>
-    <string name="whole_book_backup_preview">整本書譯文：%1$d 本。書籍必須已在書庫中。未匹配的書籍將被跳過；恢復後請檢查覆蓋情況。</string>
+    <string name="whole_book_backup_preview">整本書譯文：%1$d 本。書籍必須已在書庫中。未匹配的書籍將被跳過；還原後請檢查覆蓋情況。</string>
     <string name="whole_book_backup_exported">已匯出譯文的書籍：%1$d · 已跳過：%2$d。</string>
-    <string name="whole_book_backup_restored">已恢復譯文的書籍：%1$d · 已跳過（包括不在書庫中的書籍）：%2$d。請在翻譯設定中檢查覆蓋情況。</string>
+    <string name="whole_book_backup_restored">已還原譯文的書籍：%1$d · 已跳過（包括不在書庫中的書籍）：%2$d。請在翻譯設定中檢查覆蓋情況。</string>
     <string name="whole_book_notification_channel">整本書翻譯</string>
     <string name="whole_book_notification_progress">已翻譯：%1$d / %2$d</string>
     <string name="whole_book_notification_paused">整本書翻譯已暫停</string>

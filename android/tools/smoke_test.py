@@ -42,7 +42,9 @@ def tap_text(*labels, timeout=60):
         seen = [n.get("text") or n.get("content-desc") for n in found]
         for label in labels:
             for node in found:
-                if label in (node.get("text"), node.get("content-desc")):
+                # The welcome cards read as "title. hint".
+                if any(t == label or t.startswith(label + ". ")
+                       for t in (node.get("text", ""), node.get("content-desc", ""))):
                     x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
                     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
                     return label
