@@ -8,6 +8,7 @@ import { parseEpub } from "../src/epub";
 import { latestByHash, parseBackup } from "../src/lithium";
 import { END, Entry, mergeLog, START } from "../src/log";
 import { backMatterStart, percentRead } from "../src/progress";
+import { ChangeDetector, folderSignature } from "../src/watch";
 import { fakeBackup, fakeEpub, md5 } from "./fixtures";
 
 const chapters = (...list: [string, number][]) => list.map(([heading, chars]) => ({ heading, chars }));
@@ -100,4 +101,23 @@ test("collect: matches backup to EPUB files in subfolders", async () => {
   ]);
   assert.equal(result.unmatched, 1);
   assert.equal(Object.keys(result.cache).length, 2);
+});
+
+test("watch: updates once, after a new file has stopped changing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "reading-log-"));
+  const changes = new ChangeDetector();
+  const look = async () => changes.shouldUpdate(await folderSignature(dir, dir));
+  changes.markHandled(await folderSignature(dir, dir));
+  assert.equal(await look(), false);
+  await writeFile(join(dir, "new.libak"), "half");
+  assert.equal(await look(), false);
+  await writeFile(join(dir, "new.libak"), "half and the rest");
+  assert.equal(await look(), false);
+  assert.equal(await look(), true);
+  changes.markHandled(await folderSignature(dir, dir));
+  assert.equal(await look(), false);
+  await writeFile(join(dir, ".syncthing.book.epub.tmp"), "partial");
+  await writeFile(join(dir, "notes.txt"), "unrelated");
+  assert.equal(await look(), false);
+  assert.equal(await look(), false);
 });

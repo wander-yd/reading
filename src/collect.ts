@@ -18,7 +18,7 @@ export interface Collected {
   cache: HashCache;
 }
 
-async function findFiles(dir: string, extension: string): Promise<string[]> {
+export async function findFiles(dir: string, extension: string): Promise<string[]> {
   const found: string[] = [];
   for (const item of await readdir(dir, { withFileTypes: true })) {
     if (item.name.startsWith(".")) continue;

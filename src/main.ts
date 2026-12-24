@@ -2,20 +2,23 @@ import { App, FileSystemAdapter, normalizePath, Notice, Plugin, PluginSettingTab
 import { isAbsolute, join } from "node:path";
 import { collect, HashCache } from "./collect";
 import { mergeLog } from "./log";
+import { ChangeDetector, folderSignature } from "./watch";
 
 interface Settings {
   backupDir: string;
   epubDir: string;
   logPath: string;
-  updateOnStartup: boolean;
+  autoUpdate: boolean;
 }
 
-const DEFAULTS: Settings = { backupDir: "", epubDir: "", logPath: "閱讀紀錄.md", updateOnStartup: true };
+const DEFAULTS: Settings = { backupDir: "", epubDir: "", logPath: "閱讀紀錄.md", autoUpdate: true };
+const POLL_SECONDS = 30;
 
 export default class ReadingLogPlugin extends Plugin {
   settings: Settings = DEFAULTS;
   private cache: HashCache = {};
   private running = false;
+  private changes = new ChangeDetector();
 
   async onload() {
     const saved = await this.loadData();
@@ -26,8 +29,8 @@ export default class ReadingLogPlugin extends Plugin {
     this.addCommand({ id: "update", name: "更新閱讀紀錄", callback: () => this.update(false) });
     this.addRibbonIcon("book-open-check", "更新閱讀紀錄", () => this.update(false));
     this.app.workspace.onLayoutReady(() => {
-      const { updateOnStartup, backupDir, epubDir } = this.settings;
-      if (updateOnStartup && backupDir && epubDir) this.update(true);
+      if (this.shouldAutoUpdate()) this.update(true);
+      this.registerInterval(window.setInterval(() => this.poll(), POLL_SECONDS * 1000));
     });
   }
 
@@ -42,6 +45,22 @@ export default class ReadingLogPlugin extends Plugin {
     return isAbsolute(path) ? path : join(adapter.getBasePath(), path);
   }
 
+  private shouldAutoUpdate(): boolean {
+    const { autoUpdate, backupDir, epubDir } = this.settings;
+    return autoUpdate && backupDir.trim() !== "" && epubDir.trim() !== "";
+  }
+
+  private async poll() {
+    if (this.running || !this.shouldAutoUpdate()) return;
+    let signature: string;
+    try {
+      signature = await folderSignature(this.folder(this.settings.backupDir), this.folder(this.settings.epubDir));
+    } catch {
+      return; // A folder is missing for now, such as an unplugged drive.
+    }
+    if (this.changes.shouldUpdate(signature)) await this.update(true);
+  }
+
   async update(quiet: boolean) {
     if (this.running) return;
     const { backupDir, epubDir } = this.settings;
@@ -51,11 +70,12 @@ export default class ReadingLogPlugin extends Plugin {
     }
     this.running = true;
     try {
-      const { entries, unmatched, warnings, cache } = await collect(
-        this.folder(backupDir),
-        this.folder(epubDir),
-        this.cache,
-      );
+      const backups = this.folder(backupDir);
+      const books = this.folder(epubDir);
+      // Taken before reading, so that a file arriving meanwhile triggers another update.
+      // Marked even if the update then fails, so that one problem is reported once.
+      this.changes.markHandled(await folderSignature(backups, books).catch(() => ""));
+      const { entries, unmatched, warnings, cache } = await collect(backups, books, this.cache);
       await this.writeLog((content) => mergeLog(content, entries, unmatched));
       this.cache = cache;
       await this.save();
@@ -112,10 +132,11 @@ class ReadingLogSettingTab extends PluginSettingTab {
     text("EPUB 資料夾", "要和手機上的是同一批檔案，子資料夾也會找。", "epubDir", "C:\\Phone\\Books");
     text("閱讀紀錄筆記", "寫在 vault 裡的哪一篇筆記。", "logPath", DEFAULTS.logPath);
     new Setting(this.containerEl)
-      .setName("開啟 Obsidian 時自動更新")
+      .setName("自動更新")
+      .setDesc("開啟 Obsidian 時，以及資料夾出現新的備份或 EPUB 後約一分鐘。")
       .addToggle((toggle) =>
-        toggle.setValue(this.plugin.settings.updateOnStartup).onChange(async (value) => {
-          this.plugin.settings.updateOnStartup = value;
+        toggle.setValue(this.plugin.settings.autoUpdate).onChange(async (value) => {
+          this.plugin.settings.autoUpdate = value;
           await this.plugin.save();
         }),
       );

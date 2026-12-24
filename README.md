@@ -18,6 +18,9 @@ Obsidian 外掛（只支援桌面版）。它讀 [Lithium](https://play.google.c
 2. 把手機上的 EPUB 檔複製到另一個（或同一個）資料夾。
 3. 在外掛設定填這兩個資料夾，然後執行「更新閱讀紀錄」。
 
+之後會自動更新：開啟 Obsidian 時，以及資料夾出現新的備份或 EPUB 後約一分鐘。
+想連複製都省掉，可以用 [Syncthing](https://syncthing.net/) 把手機的資料夾同步到電腦。備份仍要在 Lithium 裡手動做。
+
 ## 紀錄檔
 
 | 欄位 | 內容 |
