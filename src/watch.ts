@@ -1,10 +1,18 @@
-// Notices new or changed backups and EPUBs by comparing file lists. Polling, so that it works the
+// Notices new or changed backups, EPUBs and KOReader progress by comparing file lists. Polling, so that it works the
 // same whether files arrive by hand, by Syncthing or from a cloud drive.
 import { stat } from "node:fs/promises";
 import { findFiles } from "./collect";
+import { findMetadata } from "./koreader";
 
 export async function folderSignature(backupDir: string, epubDir: string): Promise<string> {
-  const paths = [...(await findFiles(backupDir, ".libak")), ...(await findFiles(epubDir, ".epub"))];
+  return filesSignature([...(await findFiles(backupDir, ".libak")), ...(await findFiles(epubDir, ".epub"))]);
+}
+
+export async function koreaderSignature(dir: string): Promise<string> {
+  return filesSignature(await findMetadata(dir));
+}
+
+async function filesSignature(paths: string[]): Promise<string> {
   const lines = await Promise.all(
     paths.map(async (path) => {
       const info = await stat(path).catch(() => null);

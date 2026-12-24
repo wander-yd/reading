@@ -7,7 +7,7 @@ import { collect, localDate } from "../src/collect";
 import { parseEpub } from "../src/epub";
 import { latestByHash, parseBackup } from "../src/lithium";
 import { END, Entry, mergeLog, START } from "../src/log";
-import { backMatterStart, percentRead } from "../src/progress";
+import { backMatterStart, chapterIndex, percentRead } from "../src/progress";
 import { ChangeDetector, folderSignature } from "../src/watch";
 import { fakeBackup, fakeEpub, md5 } from "./fixtures";
 
@@ -49,10 +49,10 @@ test("epub: title, author, headings", () => {
 test("percent leaves out back matter", () => {
   const book = parseEpub(novel);
   assert.equal(backMatterStart(book.chapters), 3);
-  assert.equal(percentRead(book, "OEBPS/Text/c2.xhtml", 1), 100);
-  assert.equal(percentRead(book, "OEBPS/Text/c1.xhtml", 0.5), 33);
-  assert.equal(percentRead(book, "OEBPS/Text/c4.xhtml", 0), 100);
-  assert.equal(percentRead(book, "OEBPS/Text/missing.xhtml", 0), null);
+  assert.equal(percentRead(book, chapterIndex(book, "OEBPS/Text/c2.xhtml"), 1), 100);
+  assert.equal(percentRead(book, chapterIndex(book, "OEBPS/Text/c1.xhtml"), 0.5), 33);
+  assert.equal(percentRead(book, chapterIndex(book, "OEBPS/Text/c4.xhtml"), 0), 100);
+  assert.equal(percentRead(book, chapterIndex(book, "OEBPS/Text/missing.xhtml"), 0), null);
 });
 
 test("a back-matter heading early on, or before later chapters, is not the end", () => {
@@ -97,7 +97,7 @@ test("collect: matches backup to EPUB files in subfolders", async () => {
   );
   const result = await collect(dir, join(dir, "books"), {});
   assert.deepEqual(result.entries, [
-    { id: md5(novel), title: "假書 & 續集", author: "某人", percent: 100, lastRead: localDate(lastOpened) },
+    { id: md5(novel), title: "假書 & 續集", author: "某人", percent: 100, lastRead: localDate(lastOpened), readAt: lastOpened },
   ]);
   assert.equal(result.unmatched, 1);
   assert.equal(Object.keys(result.cache).length, 2);

@@ -28,19 +28,22 @@ export function backMatterStart(chapters: Chapter[]): number {
   return chapters.length;
 }
 
-/** 0 to 100, or null when the saved chapter is not in this EPUB. */
-export function percentRead(book: Book, url: string, position: number): number | null {
+/** Index of the chapter with this path inside the EPUB, or -1. */
+export function chapterIndex(book: Book, url: string): number {
   const wanted = url.split("#")[0].replace(/^\/+/, "");
-  let index = book.chapters.findIndex((c) => c.path === wanted);
-  if (index < 0) {
-    let decoded = wanted;
-    try {
-      decoded = decodeURIComponent(wanted);
-    } catch {
-      // Keep as written.
-    }
-    index = book.chapters.findIndex((c) => c.path === decoded);
+  const index = book.chapters.findIndex((c) => c.path === wanted);
+  if (index >= 0) return index;
+  let decoded = wanted;
+  try {
+    decoded = decodeURIComponent(wanted);
+  } catch {
+    // Keep as written.
   }
+  return book.chapters.findIndex((c) => c.path === decoded);
+}
+
+/** 0 to 100, or null when the saved chapter is not in this EPUB. */
+export function percentRead(book: Book, index: number, position: number): number | null {
   if (index < 0) return null;
 
   const end = backMatterStart(book.chapters);
