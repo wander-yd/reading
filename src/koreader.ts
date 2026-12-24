@@ -1,8 +1,8 @@
 // Reads KOReader's progress. For Book.epub it keeps Book.sdr/metadata.epub.lua beside the book.
 // Nothing in the folder is changed.
 import { createHash } from "node:crypto";
-import { open, readFile, stat } from "node:fs/promises";
-import { basename, dirname, extname } from "node:path";
+import { open, readdir, readFile, stat } from "node:fs/promises";
+import { basename, dirname, extname, resolve } from "node:path";
 import { findFiles, localDate, TimedEntry } from "./collect";
 import { Book, parseEpub } from "./epub";
 import { LuaTable, parseLua } from "./lua";
@@ -105,6 +105,24 @@ const isFile = (path: string) =>
     () => false,
   );
 
+/** Whether the folder is on a Kindle connected by USB, going by the folders at the top of the drive. */
+export async function onKindle(dir: string): Promise<boolean> {
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    const names = await readdir(at).catch(() => []);
+    if (["documents", "system", "koreader"].every((name) => names.includes(name))) return true;
+    if (dirname(at) === at) return false;
+  }
+}
+
+/**
+ * A Kindle writes file times in UTC on a drive format that has no time zone, and the computer reads
+ * them as local time. Left alone when undoing that would give a time still to come.
+ */
+export function kindleTime(mtime: number, now = Date.now()): number {
+  const fixed = mtime - new Date(mtime).getTimezoneOffset() * 60_000;
+  return fixed > now + 10 * 60_000 ? mtime : fixed;
+}
+
 /**
  * Books are looked for beside their .sdr folder first, then in `epubDir` (may be empty), which
  * covers KOReader's other places for metadata.
@@ -113,6 +131,7 @@ export async function collectKoreader(dir: string, epubDir: string, old: Koreade
   const files = await findMetadata(dir);
   if (!files.length) throw new Error(`資料夾裡沒有 KOReader 的進度檔：${dir}`);
 
+  const kindle = await onKindle(dir);
   let epubs: Promise<Map<string, string>> | null = null;
   const indexEpubs = async () => {
     const index = new Map<string, string>();
@@ -148,6 +167,7 @@ export async function collectKoreader(dir: string, epubDir: string, old: Koreade
       const found = await readState();
       if (!found) continue;
 
+      const readAt = kindle ? kindleTime(meta.mtimeMs) : meta.mtimeMs;
       const bytes = await readFile(bookPath);
       const extension = extname(bookPath);
       let book: Book | null = null;
@@ -165,8 +185,8 @@ export async function collectKoreader(dir: string, epubDir: string, old: Koreade
           title: book?.title || found.title || basename(bookPath, extension),
           author: book?.author || found.author,
           percent: koreaderPercent(found, book),
-          lastRead: localDate(meta.mtimeMs),
-          readAt: meta.mtimeMs,
+          lastRead: localDate(readAt),
+          readAt,
         },
       };
     } catch (error) {

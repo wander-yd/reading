@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { latestEntries, localDate } from "../src/collect";
 import { parseEpub } from "../src/epub";
-import { collectKoreader, koreaderPercent, parseMetadata, partialMd5 } from "../src/koreader";
+import { collectKoreader, kindleTime, koreaderPercent, onKindle, parseMetadata, partialMd5 } from "../src/koreader";
 import { parseLua } from "../src/lua";
 import { fakeEpub, fakeMetadata, md5 } from "./fixtures";
 
@@ -102,6 +102,26 @@ test("collect: an empty or missing folder is an error", async () => {
   const { dir } = await library();
   await assert.rejects(collectKoreader(dir, "", {}), /沒有 KOReader/);
   await assert.rejects(collectKoreader(join(dir, "unplugged"), "", {}));
+});
+
+test("file times on a Kindle are read as UTC", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "Asia/Taipei";
+  try {
+    const seen = Date.UTC(2026, 11, 24, 14, 52);
+    const real = Date.UTC(2026, 11, 24, 22, 52);
+    assert.equal(kindleTime(seen, real + 60_000), real);
+    assert.equal(kindleTime(seen, seen + 60_000), seen);
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+  const { dir } = await library();
+  await mkdir(join(dir, "documents", "sub"), { recursive: true });
+  assert.equal(await onKindle(join(dir, "documents", "sub")), false);
+  await mkdir(join(dir, "system"));
+  await mkdir(join(dir, "koreader"));
+  assert.equal(await onKindle(join(dir, "documents", "sub")), true);
 });
 
 test("the app a book was read in last wins", () => {
