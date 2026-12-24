@@ -108,7 +108,7 @@ const isFile = (path: string) =>
 /** Whether the folder is on a Kindle connected by USB, going by the folders at the top of the drive. */
 export async function onKindle(dir: string): Promise<boolean> {
   for (let at = resolve(dir); ; at = dirname(at)) {
-    const names = await readdir(at).catch(() => []);
+    const names: string[] = await readdir(at).catch(() => []);
     if (["documents", "system", "koreader"].every((name) => names.includes(name))) return true;
     if (dirname(at) === at) return false;
   }
