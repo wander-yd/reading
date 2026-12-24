@@ -31,9 +31,28 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+      - name: Set up signing
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::error::ANDROID_KEYSTORE is not set, so the APK could not update an installed one."
+            exit 1
+          fi
+          umask 077
+          base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/reading.p12"
+          cat > "$RUNNER_TEMP/liseur/keystore.properties" <<EOF
+          storeFile=$RUNNER_TEMP/reading.p12
+          storePassword=$PASSWORD
+          keyAlias=reading
+          keyPassword=$PASSWORD
+          EOF
       - name: Build the APK
         working-directory: ${{ runner.temp }}/liseur
-        run: ./gradlew assembleFossDevOptimized $GRADLE_FLAGS
+        run: |
+          ./gradlew assembleFossDevOptimized $GRADLE_FLAGS
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs app/build/outputs/apk/foss/devOptimized/*.apk
       - uses: actions/upload-artifact@v5
         with:
           name: reading-apk

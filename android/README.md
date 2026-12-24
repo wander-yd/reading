@@ -13,6 +13,6 @@ commit in `UPSTREAM`, with our changes on top:
   Regenerate them with `tools/make_zh_hant.py` after moving `UPSTREAM`.
 
 The `Android reader` workflow builds the APK, runs Liseur's unit tests, and
-opens a book on an emulator. Its APK is signed with a throwaway key; re-sign it
-with the project's own key before installing, or updates will not install over
-each other.
+opens a book on an emulator. The APK is signed with the key in the
+`ANDROID_KEYSTORE` and `ANDROID_KEYSTORE_PASSWORD` secrets, so each version
+installs over the last one.
