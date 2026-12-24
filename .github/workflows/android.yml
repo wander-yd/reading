@@ -61,6 +61,8 @@ jobs:
     timeout-minutes: 40
     env:
       IMAGE: system-images;android-34;google_apis;x86_64
+      # avdmanager and the emulator otherwise look for the AVD in different folders.
+      ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
@@ -71,14 +73,29 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          mkdir -p "$ANDROID_AVD_HOME"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
           echo no | "$tools/avdmanager" create avd -n phone -d pixel_6 -k "$IMAGE"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
-          timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          emulator=$!
+          adb="$ANDROID_HOME/platform-tools/adb"
+          for _ in $(seq 120); do
+            [ "$(timeout 10 "$adb" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && exit 0
+            kill -0 "$emulator" || break
+            sleep 5
+          done
+          cat emulator.log
+          exit 1
       - name: Open a book and turn pages
         run: python3 android/tools/smoke_test.py apk/*.apk screenshots
+      # Small copies in the log, for reviewers who cannot download artifacts.
+      - name: Print the screenshots
+        if: always()
+        run: |
+          pip install -q pillow
+          python3 android/tools/print_screenshots.py screenshots
       - uses: actions/upload-artifact@v5
         if: always()
         with:
