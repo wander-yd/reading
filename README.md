@@ -48,4 +48,4 @@ npm test
 npm run build
 ```
 
-發新版：改 `manifest.json` 的版本號，推上去後到 GitHub 的 Actions > Release 按「Run workflow」。
+發新版：改 `manifest.json` 的版本號並推到預設分支，GitHub Actions 測試通過後就會自動公開發版。
