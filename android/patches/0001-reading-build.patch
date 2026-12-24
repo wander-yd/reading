@@ -1,0 +1,169 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index da84d0d..0b1aa71 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -105,8 +105,8 @@ android {
+         // able to reach it.
+         create("dev") {
+             initWith(getByName("debug"))
+-            applicationIdSuffix = ".dev"
+-            versionNameSuffix = "-dev"
++            applicationIdSuffix = ".reading"
++            versionNameSuffix = "-reading.1"
+             isMinifyEnabled = false
+             // Physical 64-bit ARM phones only; dropping the other ABIs trims ~45 MB from the Play APK.
+             ndk {
+@@ -118,6 +118,9 @@ android {
+         // APK is ~25 MB for fast transfer over slow links.
+         create("devOptimized") {
+             initWith(getByName("dev"))
++            // Page turns are judged on this build, and a debuggable app
++            // draws them slower than the one people install.
++            isDebuggable = false
+             isMinifyEnabled = true
+             isShrinkResources = true
+             matchingFallbacks += listOf("release", "debug")
+diff --git a/app/src/dev/res/values/strings.xml b/app/src/dev/res/values/strings.xml
+index 48cf6c3..2dbcd1f 100644
+--- a/app/src/dev/res/values/strings.xml
++++ b/app/src/dev/res/values/strings.xml
+@@ -1,5 +1,5 @@
+ <resources>
+     <!-- The name on the launcher, so the build under test and the real
+          app are told apart before either is opened. -->
+-    <string name="app_name">Liseur (dev)</string>
++    <string name="app_name">Reading</string>
+ </resources>
+diff --git a/app/src/dev/res/xml/shortcuts.xml b/app/src/dev/res/xml/shortcuts.xml
+index 04db8f3..4a0f74d 100644
+--- a/app/src/dev/res/xml/shortcuts.xml
++++ b/app/src/dev/res/xml/shortcuts.xml
+@@ -7,7 +7,7 @@
+         android:shortcutLongLabel="@string/continue_reading">
+         <intent
+             android:action="com.chmouel.liseur.action.CONTINUE_READING"
+-            android:targetPackage="com.chmouel.liseur.dev"
++            android:targetPackage="com.chmouel.liseur.reading"
+             android:targetClass="com.chmouel.liseur.MainActivity" />
+     </shortcut>
+     <shortcut
+@@ -16,7 +16,7 @@
+         android:shortcutShortLabel="@string/shortcut_library">
+         <intent
+             android:action="com.chmouel.liseur.action.LIBRARY"
+-            android:targetPackage="com.chmouel.liseur.dev"
++            android:targetPackage="com.chmouel.liseur.reading"
+             android:targetClass="com.chmouel.liseur.MainActivity" />
+     </shortcut>
+     <shortcut
+@@ -26,7 +26,7 @@
+         android:shortcutLongLabel="@string/reading_stats">
+         <intent
+             android:action="com.chmouel.liseur.action.READING_STATISTICS"
+-            android:targetPackage="com.chmouel.liseur.dev"
++            android:targetPackage="com.chmouel.liseur.reading"
+             android:targetClass="com.chmouel.liseur.MainActivity" />
+     </shortcut>
+ </shortcuts>
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/settings/ReaderPrefs.kt b/app/src/main/kotlin/com/chmouel/liseur/data/settings/ReaderPrefs.kt
+index 0776a77..393b7d2 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/settings/ReaderPrefs.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/settings/ReaderPrefs.kt
+@@ -749,7 +749,7 @@ enum class PageTurnStyle(val id: String) {
+     ;
+ 
+     companion object {
+-        val Default = NONE
++        val Default = SLIDE
+ 
+         fun fromId(id: String?): PageTurnStyle = entries.firstOrNull { it.id == id } ?: Default
+     }
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt
+index ac79413..860ba05 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt
+@@ -21,14 +21,15 @@ enum class AppLanguage(val tag: String?, val nativeName: String?) {
+     PORTUGUESE("pt-BR", "Português (Brasil)"),
+     RUSSIAN("ru", "Русский"),
+     CHINESE_SIMPLIFIED("zh-Hans", "简体中文"),
++    CHINESE_TRADITIONAL("zh-Hant", "繁體中文"),
+     ;
+ 
+     companion object {
+         /**
+          * The entry a stored or platform tag stands for. Regions are ignored
+-         * (`fr-CA` is French), and Chinese only counts when it would load the
+-         * simplified strings: an explicit Hans script, or no script with a
+-         * region that writes simplified. Anything else follows the phone.
++         * (`fr-CA` is French), except in Chinese, where they decide the script
++         * when the tag does not name one: a region that writes simplified, or
++         * none at all, is simplified and any other is traditional.
+          */
+         fun fromTag(tag: String?): AppLanguage {
+             if (tag.isNullOrBlank()) return SYSTEM
+@@ -36,7 +37,7 @@ enum class AppLanguage(val tag: String?, val nativeName: String?) {
+             if (locale.language == "zh") {
+                 val simplified = locale.script == "Hans" ||
+                     (locale.script.isEmpty() && locale.country in SIMPLIFIED_REGIONS)
+-                return if (simplified) CHINESE_SIMPLIFIED else SYSTEM
++                return if (simplified) CHINESE_SIMPLIFIED else CHINESE_TRADITIONAL
+             }
+             return entries.firstOrNull {
+                 it.tag != null && Locale.forLanguageTag(it.tag).language == locale.language
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/settings/PageTurnStyleTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/settings/PageTurnStyleTest.kt
+index f55721e..09df287 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/data/settings/PageTurnStyleTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/data/settings/PageTurnStyleTest.kt
+@@ -17,14 +17,14 @@ class PageTurnStyleTest {
+     }
+ 
+     @Test
+-    fun `a name from nowhere is the instant turn`() {
+-        assertEquals(PageTurnStyle.NONE, PageTurnStyle.fromId(null))
+-        assertEquals(PageTurnStyle.NONE, PageTurnStyle.fromId("flip"))
++    fun `a name from nowhere is the slide`() {
++        assertEquals(PageTurnStyle.SLIDE, PageTurnStyle.fromId(null))
++        assertEquals(PageTurnStyle.SLIDE, PageTurnStyle.fromId("flip"))
+     }
+ 
+     @Test
+-    fun `a store without a page turn preference defaults to an instant turn`() {
+-        assertEquals(PageTurnStyle.NONE, pageTurnStyleFrom(stored = null, legacyAnimation = null))
++    fun `a store without a page turn preference defaults to the slide`() {
++        assertEquals(PageTurnStyle.SLIDE, pageTurnStyleFrom(stored = null, legacyAnimation = null))
+     }
+ 
+     @Test
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/ui/launch/ShortcutResourcesTest.kt b/app/src/test/kotlin/com/chmouel/liseur/ui/launch/ShortcutResourcesTest.kt
+index e7e6d70..86aba20 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/ui/launch/ShortcutResourcesTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/ui/launch/ShortcutResourcesTest.kt
+@@ -21,7 +21,7 @@ class ShortcutResourcesTest {
+         val context = ApplicationProvider.getApplicationContext<Context>()
+         for ((tag, label) in mapOf(
+             "en" to "Library", "fr" to "Bibliothèque", "es" to "Biblioteca",
+-            "ru" to "Библиотека", "it" to "Biblioteca", "de" to "Bibliothek", "zh-Hans" to "书库",
++            "ru" to "Библиотека", "it" to "Biblioteca", "de" to "Bibliothek", "zh-Hans" to "书库", "zh-Hant" to "書庫",
+             "cs" to "Knihovna", "pt" to "Biblioteca",
+         )) {
+             val configuration = Configuration(context.resources.configuration).apply {
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/ui/settings/AppLanguageTest.kt b/app/src/test/kotlin/com/chmouel/liseur/ui/settings/AppLanguageTest.kt
+index 8456945..e4fc763 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/ui/settings/AppLanguageTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/ui/settings/AppLanguageTest.kt
+@@ -33,12 +33,12 @@ class AppLanguageTest {
+     }
+ 
+     @Test
+-    fun `chinese counts only when it loads the simplified strings`() {
++    fun `chinese follows the script, or the region when there is none`() {
+         assertEquals(AppLanguage.CHINESE_SIMPLIFIED, AppLanguage.fromTag("zh-Hans-CN"))
+         assertEquals(AppLanguage.CHINESE_SIMPLIFIED, AppLanguage.fromTag("zh-CN"))
+         assertEquals(AppLanguage.CHINESE_SIMPLIFIED, AppLanguage.fromTag("zh"))
+-        assertEquals(AppLanguage.SYSTEM, AppLanguage.fromTag("zh-Hant"))
+-        assertEquals(AppLanguage.SYSTEM, AppLanguage.fromTag("zh-TW"))
++        assertEquals(AppLanguage.CHINESE_TRADITIONAL, AppLanguage.fromTag("zh-Hant"))
++        assertEquals(AppLanguage.CHINESE_TRADITIONAL, AppLanguage.fromTag("zh-TW"))
+     }
+ 
+     @Test

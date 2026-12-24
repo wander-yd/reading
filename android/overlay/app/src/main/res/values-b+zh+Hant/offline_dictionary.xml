@@ -1,0 +1,23 @@
+<resources>
+    <string name="offline_dictionary_title">離線詞典</string>
+    <string name="offline_dictionary_empty_detail">在裝置本機查詞，無需連網傳送所選詞語</string>
+    <string name="offline_dictionary_add">新增離線詞典</string>
+    <string name="offline_dictionary_sheet_title">新增離線詞典</string>
+    <string name="offline_dictionary_import">匯入 StarDict 壓縮檔</string>
+    <string name="offline_dictionary_import_detail">從裝置中選擇 .zip 檔案</string>
+    <string name="offline_dictionary_catalog_heading">從 reader.dict 下載</string>
+    <string name="offline_dictionary_catalog_footer">詞典由 reader.dict 提供，基於維基詞典構建。</string>
+    <string name="offline_dictionary_installed_note">已在此裝置上 · %1$s</string>
+    <string name="offline_dictionary_entries">詞條：%1$s</string>
+    <string name="offline_dictionary_downloading">正在下載 %1$s · %2$s</string>
+    <string name="offline_dictionary_downloading_progress">正在下載 %1$s · %2$s / %3$s</string>
+    <string name="offline_dictionary_unpacking_named">正在安裝 %1$s…</string>
+    <string name="offline_dictionary_working">正在安裝詞典…</string>
+    <string name="offline_dictionary_error">無法開啟或安裝該詞典壓縮檔。</string>
+    <string name="offline_dictionary_download_error">無法下載或安裝詞典。</string>
+    <string name="offline_dictionary_retry">重試</string>
+    <string name="offline_dictionary_remove_title">移除 %1$s？</string>
+    <string name="offline_dictionary_remove_body">你可以隨時重新下載或匯入該詞典。</string>
+    <string name="offline_dictionary_attribution">reader.dict · 維基詞典</string>
+    <string name="dictionary_download_offline">下載離線詞典</string>
+</resources>
