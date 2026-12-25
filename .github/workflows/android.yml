@@ -1,5 +1,6 @@
 # Builds the Android reader in android/: Liseur at a pinned commit plus our changes.
-# The APK is an artifact of the run; nothing here publishes a release.
+# A build that passes the tests and the emulator check is published as a
+# pre-release, so that Obtainium on the phone can update the app.
 name: Android reader
 
 on:
@@ -48,6 +49,9 @@ jobs:
           keyAlias=reading
           keyPassword=$PASSWORD
           EOF
+      # The version must rise with every build, or an update is not offered. The
+      # run number restarts if this file is renamed: raise the 1000 then.
+      - run: echo "READING_BUILD=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - name: Build the APK
         working-directory: ${{ runner.temp }}/liseur
         run: |
@@ -122,3 +126,31 @@ jobs:
           path: |
             screenshots
             emulator.log
+
+  # Releases here share the repository with the Obsidian plugin's, which BRAT
+  # installs. BRAT takes the highest version number among all releases, so app
+  # versions stay 0.0.x, below every plugin version. It also reads only the
+  # newest 30 releases, so old app releases are removed.
+  publish:
+    needs: [build, test, smoke]
+    if: >-
+      startsWith(github.ref_name, 'claude/') ||
+      github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: android-publish
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v5
+        with:
+          name: reading-apk
+          path: apk
+      - name: Publish the release
+        run: bash android/tools/publish.sh apk/*.apk "$((1000 + GITHUB_RUN_NUMBER))"

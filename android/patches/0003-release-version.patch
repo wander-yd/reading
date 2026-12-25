@@ -1,0 +1,36 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index bb0f67d..83c3780 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -38,6 +38,11 @@ val releaseKeystoreFile =
+         null
+     }
+ 
++// Set by the workflow that builds the APK people install. The version name is
++// exactly the release tag, so an updater can compare the two, and both only
++// ever go up.
++val readingBuild = providers.environmentVariable("READING_BUILD").orNull?.toInt()
++
+ val officialPlayRelease = providers.gradleProperty("officialPlayRelease").orNull == "true"
+ if (officialPlayRelease) {
+     require(providers.environmentVariable("LISEUR_REPORTING_CONSENT_REVIEWED").orNull == "true") {
+@@ -55,8 +60,8 @@ android {
+         applicationId = "com.chmouel.liseur"
+         minSdk = 26
+         targetSdk = 37
+-        versionCode = 128
+-        versionName = "0.39.0"
++        versionCode = readingBuild ?: 128
++        versionName = readingBuild?.let { "0.0.$it" } ?: "0.39.0"
+     }
+ 
+     signingConfigs {
+@@ -106,7 +111,7 @@ android {
+         create("dev") {
+             initWith(getByName("debug"))
+             applicationIdSuffix = ".reading"
+-            versionNameSuffix = "-reading.4"
++            versionNameSuffix = if (readingBuild == null) "-reading" else ""
+             isMinifyEnabled = false
+             // Physical 64-bit ARM phones only; dropping the other ABIs trims ~45 MB from the Play APK.
+             ndk {
