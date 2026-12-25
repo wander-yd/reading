@@ -59,6 +59,7 @@ width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[
 
 adb("install", "-r", apk)
 adb("shell", "cmd", "locale", "set-app-locales", PACKAGE, "--locales", "zh-Hant-TW")
+adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
 adb("logcat", "-c")
 adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/com.chmouel.liseur.MainActivity")
 time.sleep(8)
@@ -81,6 +82,32 @@ for turn in range(5, 9):
 adb("shell", "input", "tap", str(width // 2), str(height // 2))
 time.sleep(2)
 shot("09-menu")
+tap_text("閱讀外觀")
+time.sleep(2)
+shot("10-appearance")
+tap_text("連續捲動")
+time.sleep(8)
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
+time.sleep(2)
+adb("shell", "input", "tap", str(width // 2), str(height // 2))
+time.sleep(2)
+scrolled = [shot("11-scroll")]
+
+
+def swipe_up():
+    adb("shell", "input", "swipe", str(width // 2), str(height * 4 // 5), str(width // 2), str(height // 5), "400")
+
+
+for step in range(12, 14):
+    swipe_up()
+    time.sleep(2)
+    scrolled.append(shot(f"{step}-scroll"))
+# On past the end of this chapter, into the next.
+for _ in range(30):
+    swipe_up()
+    time.sleep(1)
+time.sleep(3)
+shot("14-scroll-far")
 
 log = adb("logcat", "-d", "-b", "crash")
 (out / "crash.txt").write_text(log)
@@ -88,4 +115,6 @@ if PACKAGE in log:
     raise SystemExit("the app crashed:\n" + log)
 if len(set(pages)) < 3:
     raise SystemExit("tapping the right edge did not turn pages")
+if len(set(scrolled)) < 3:
+    raise SystemExit("swiping did not scroll the page")
 print("ok")

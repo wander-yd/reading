@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index da84d0d..dfbb2c9 100644
+index da84d0d..7fcb23c 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -105,8 +105,8 @@ android {
@@ -9,7 +9,7 @@ index da84d0d..dfbb2c9 100644
 -            applicationIdSuffix = ".dev"
 -            versionNameSuffix = "-dev"
 +            applicationIdSuffix = ".reading"
-+            versionNameSuffix = "-reading.1"
++            versionNameSuffix = "-reading.2"
              isMinifyEnabled = false
              // Physical 64-bit ARM phones only; dropping the other ABIs trims ~45 MB from the Play APK.
              ndk {
@@ -173,6 +173,124 @@ index 0776a77..32ba739 100644
      }
  }
  
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapper.kt b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapper.kt
+index 3883beb..b5a3e38 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapper.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapper.kt
+@@ -202,7 +202,11 @@ internal fun readingRsProperties(columnMode: ColumnMode): RsProperties = RsPrope
+     // Readium centres a 40rem body even when pageMargins asks for narrow
+     // padding. Let the paginated column fill its width so the chosen
+     // gutters also determine the visible margins in landscape.
+-    overrides = selectionOverrides + ("--RS__maxLineLength" to "none"),
++    // The base line height is what a book that asks for none gets. Readium's
++    // own works out near 1.2, which is tight, above all for Chinese.
++    overrides = selectionOverrides +
++        ("--RS__maxLineLength" to "none") +
++        ("--RS__baseLineHeight" to "1.5"),
+ )
+ 
+ /**
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderScreen.kt b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderScreen.kt
+index df6cd21..0f8ad26 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderScreen.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderScreen.kt
+@@ -7172,6 +7172,8 @@ private fun ReaderSheetHost(
+             prefs = prefs,
+             readingTheme = readingTheme,
+             readingCss = readingCss,
++            scrollMode = scrollMode,
++            onScrollModeChanged = onScrollModeChanged,
+             onFontSelected = onPrefsAction.setFont,
+             onFontSizeChanged = onPrefsAction.setFontSize,
+             onThemeSelected = onPrefsAction.setTheme,
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/reader/WideContentFit.kt b/app/src/main/kotlin/com/chmouel/liseur/reader/WideContentFit.kt
+index e7dcc4a..58582ba 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/reader/WideContentFit.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/reader/WideContentFit.kt
+@@ -19,6 +19,10 @@ import org.readium.r2.shared.ExperimentalReadiumApi
+  * a long index that merely *looks* wide because it is spread over four pages
+  * is left exactly as its author wrote it.
+  *
++ * The same stylesheet spaces the lines at one and a half until the reader
++ * chooses a spacing, whatever the book says. Readium's own setting would do
++ * it only by switching off the book's font sizes as well.
++ *
+  * Injected at runtime rather than into the resource, because Readium decides
+  * whether to link its default stylesheet by looking for `<style` in the
+  * resource: shipping one ahead of it would make an unstyled book look styled
+@@ -73,7 +77,10 @@ internal object WideContentFit {
+               "p,li,dd,dt,td,th,blockquote,figcaption{overflow-wrap:break-word}" +
+               SEL + "{table-layout:fixed !important;width:100% !important}" +
+               SEL + " td," + SEL + " th{overflow-wrap:anywhere}" +
+-              'pre[' + ATTR + '="' + tok + '"]{white-space:pre-wrap !important}';
++              'pre[' + ATTR + '="' + tok + '"]{white-space:pre-wrap !important}' +
++              ':root:not([style*="--USER__lineHeight"]) body,' +
++              ':root:not([style*="--USER__lineHeight"]) body *:not(sup):not(sub):not(rt)' +
++              '{line-height:1.5 !important}';
+             document.head.appendChild(css);
+             state.styleEl = css;
+             installed = true;
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/reader/chrome/TypographySheet.kt b/app/src/main/kotlin/com/chmouel/liseur/reader/chrome/TypographySheet.kt
+index 552d3a8..79031ac 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/reader/chrome/TypographySheet.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/reader/chrome/TypographySheet.kt
+@@ -34,9 +34,12 @@ import com.chmouel.liseur.ui.LiseurModalBottomSheet
+ import com.chmouel.liseur.ui.LocalEInk
+ import com.chmouel.liseur.ui.contentWidthCap
+ import com.chmouel.liseur.ui.reading.FixedLayoutNotice
++import com.chmouel.liseur.ui.reading.FlatChoiceRow
++import com.chmouel.liseur.ui.reading.FlatChoiceSegment
+ import com.chmouel.liseur.ui.reading.ReadingBrightnessSlider
+ import com.chmouel.liseur.ui.reading.ReadingFontDropdown
+ import com.chmouel.liseur.ui.reading.rememberFontLibrary
++import com.chmouel.liseur.ui.reading.resolveAdvancedPalette
+ import com.chmouel.liseur.ui.reading.ReadingFontSizeSlider
+ import com.chmouel.liseur.ui.reading.ReadingThemeRow
+ import com.chmouel.liseur.ui.windowWidth
+@@ -47,7 +50,7 @@ import com.chmouel.liseur.ui.windowWidth
+  *
+  * The controls themselves live in `ui/reading`, because Settings shows
+  * the same ones on a screen of its own. This sheet is the quick path to
+- * them with a book open, and adds the answer that only makes sense with
++ * them with a book open, chooses between turning pages and scrolling, and adds the answer that only makes sense with
+  * one: whether the screen stays awake for it.
+  *
+  * It is deliberately short. Everything a reader sets once, if ever, is a
+@@ -69,6 +72,8 @@ fun TypographySheet(
+     prefs: ReaderPrefs,
+     readingTheme: ReaderTheme,
+     readingCss: ReadingCss,
++    scrollMode: Boolean,
++    onScrollModeChanged: (Boolean) -> Unit,
+     onFontSelected: (ReadingFont) -> Unit,
+     onFontSizeChanged: (Double) -> Unit,
+     onThemeSelected: (ReaderThemeChoice) -> Unit,
+@@ -95,6 +100,25 @@ fun TypographySheet(
+         ) {
+             val reshapeable = readingCss.honoursAnything
+             if (!reshapeable) FixedLayoutNotice()
++            val palette = resolveAdvancedPalette(MaterialTheme.colorScheme, eInk)
++            FlatChoiceRow(palette = palette) {
++                for (scrolled in listOf(false, true)) {
++                    FlatChoiceSegment(
++                        text = stringResource(
++                            if (scrolled) {
++                                R.string.reader_advanced_layout_scrolled
++                            } else {
++                                R.string.reader_advanced_layout_paged
++                            },
++                        ),
++                        selected = scrollMode == scrolled,
++                        enabled = reshapeable,
++                        palette = palette,
++                        onClick = { onScrollModeChanged(scrolled) },
++                        modifier = Modifier.weight(1f),
++                    )
++                }
++            }
+             ReadingThemeRow(
+                 prefs = prefs,
+                 resolved = readingTheme,
 diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt
 index ac79413..860ba05 100644
 --- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt
@@ -314,6 +432,43 @@ index aded4cd..2a7fd6b 100644
      }
  
      @Test
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapperTest.kt b/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapperTest.kt
+index 7b6d1eb..a154caf 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapperTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapperTest.kt
+@@ -424,6 +424,13 @@ class ReaderPreferencesMapperTest {
+         }
+     }
+ 
++    @Test
++    fun `a book that sets no line height gets one and a half`() {
++        for (columns in ColumnMode.entries) {
++            assertEquals("1.5", readingRsProperties(columns).overrides["--RS__baseLineHeight"])
++        }
++    }
++
+     @Test
+     fun `two columns still ask for a width they can fit in`() {
+         // The column count alone is a ceiling: Readium's default 45em
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/reader/WideContentFitTest.kt b/app/src/test/kotlin/com/chmouel/liseur/reader/WideContentFitTest.kt
+index 7cd25c0..3c286f0 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/reader/WideContentFitTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/reader/WideContentFitTest.kt
+@@ -52,6 +52,14 @@ class WideContentFitTest {
+         assertTrue(WideContentFit.SCRIPT.contains("overflow-wrap:anywhere"))
+     }
+ 
++    @Test
++    fun `the default line spacing yields to the reader's own`() {
++        WideContentFit.SCRIPT.lineSequence()
++            .filter { it.contains(" body") }
++            .forEach { assertTrue(it, it.contains(":not([style*=\"--USER__lineHeight\"])")) }
++        assertTrue(WideContentFit.SCRIPT.contains("line-height:1.5 !important"))
++    }
++
+     @Test
+     fun `the marker is owned by a per-document token, not a guessable name`() {
+         assertTrue(WideContentFit.SCRIPT.contains("state.token"))
 diff --git a/app/src/test/kotlin/com/chmouel/liseur/ui/launch/ShortcutResourcesTest.kt b/app/src/test/kotlin/com/chmouel/liseur/ui/launch/ShortcutResourcesTest.kt
 index e7e6d70..86aba20 100644
 --- a/app/src/test/kotlin/com/chmouel/liseur/ui/launch/ShortcutResourcesTest.kt
