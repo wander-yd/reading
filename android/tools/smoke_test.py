@@ -215,6 +215,47 @@ if later["id"] != book["id"] or later["lastRead"] <= book["lastRead"]:
 open_nearo_settings()
 shot("17-nearo-sent")
 
+# The MOBIs of a watched folder are shelved, and leave with their files.
+FOLDER = "/sdcard/AABooks"
+adb("shell", "mkdir", "-p", f"{FOLDER}/sub")
+adb("push", str(FIXTURES / "mobi6.mobi"), f"{FOLDER}/one.mobi")
+adb("push", str(FIXTURES / "gbk.mobi"), f"{FOLDER}/sub/two.mobi")
+
+
+def restart():
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/com.chmouel.liseur.MainActivity")
+    time.sleep(5)
+
+
+def shelved(title):
+    return any(title in n.get("text", "") or title in n.get("content-desc", "") for n in nodes())
+
+
+def wait_shelf(expected, name, timeout=60):
+    end = time.time() + timeout
+    while time.time() < end:
+        titles = {title: shelved(title) for title in expected}
+        if titles == expected:
+            shot(name)
+            return
+        time.sleep(2)
+    check_crash()
+    shot("failed")
+    raise SystemExit(f"the shelf should be {expected} but is {titles}")
+
+
+restart()
+tap_text("新增圖書")
+tap_text("新增資料夾")
+tap_text("AABooks")
+tap_text("USE THIS FOLDER", "Use this folder")
+tap_text("ALLOW", "Allow")
+wait_shelf({"測試書": True, "测试书": True}, "17-watched")
+adb("shell", "rm", f"{FOLDER}/sub/two.mobi")
+restart()
+wait_shelf({"測試書": True, "测试书": False}, "17-watched-gone")
+
 # A MOBI opened from another app is converted, read, and sent like any book.
 step = 18
 for name, mime, title in MOBIS:

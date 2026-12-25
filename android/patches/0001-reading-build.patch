@@ -9,7 +9,7 @@ index da84d0d..778b270 100644
 -            applicationIdSuffix = ".dev"
 -            versionNameSuffix = "-dev"
 +            applicationIdSuffix = ".reading"
-+            versionNameSuffix = "-reading.3"
++            versionNameSuffix = "-reading.4"
              isMinifyEnabled = false
              // Physical 64-bit ARM phones only; dropping the other ABIs trims ~45 MB from the Play APK.
              ndk {

@@ -62,6 +62,10 @@ object MobiToEpub {
             throw MobiException("Broken MOBI file: $e")
         } catch (e: NoSuchElementException) {
             throw MobiException("Broken MOBI file: $e")
+        } catch (e: OutOfMemoryError) {
+            throw MobiException("MOBI file too large to convert: $e")
+        } catch (e: StackOverflowError) {
+            throw MobiException("Broken MOBI file: $e")
         }
     }
 

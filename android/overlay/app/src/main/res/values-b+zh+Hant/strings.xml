@@ -182,7 +182,7 @@
     <string name="add_book">新增圖書</string>
     <string name="add_folder">新增資料夾</string>
     <string name="add_books">新增圖書</string>
-    <string name="add_folder_hint">選擇一個存放 EPUB 的資料夾。Liseur 會新增其中新出現的圖書。</string>
+    <string name="add_folder_hint">選擇一個存放 EPUB 或 MOBI 的資料夾。Liseur 會新增其中新出現的圖書。</string>
     <string name="library_folders">監視資料夾</string>
     <string name="library_folders_empty">沒有正在監視的資料夾。</string>
     <plurals name="library_folders_count">

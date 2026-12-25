@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -94,8 +95,8 @@ class MobiImportTest {
             val converted = File(requireNotNull(Uri.parse(book.url).path))
             assertEquals("${fingerprint.sha256}.epub", converted.name)
             assertNotEquals(document, BookFingerprints.partialMd5(converted))
-            // KOReader goes by the percentage when the progress is empty.
-            assertEquals("", KosyncProgressPointer(db.bookDao()).pointer(book, document, null))
+            // No path in the EPUB leads anywhere in the MOBI.
+            assertNull(KosyncProgressPointer(db.bookDao()).pointer(book, document, null))
         }
     }
 

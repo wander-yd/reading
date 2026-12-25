@@ -16,6 +16,7 @@ TARGET = "values-b+zh+Hant"
 
 # Applied in order to the converted text.
 TERMS = [
+    ('存放 EPUB 的', '存放 EPUB 或 MOBI 的'),
     ('要斷開 %1$s 嗎', '要中斷與 %1$s 的連線嗎'),
     ('向前或向後移動', '往後或往前移動'),
     ('自動向前滾動', '自動往下捲動'),

@@ -16,14 +16,22 @@ commit in `UPSTREAM`, with our changes on top:
   and `mobi.xml` with `tools/make_zh_hant.py` after
   moving `UPSTREAM`.
 
-A MOBI or AZW3 file without DRM, added by hand or opened from another app, is
-converted to an EPUB inside the app (`data/mobi/`, which follows foliate-js, see
-`LICENSE-foliate-js`). The original is not changed or kept. The EPUB carries the
+A MOBI or AZW3 file without DRM, added by hand, opened from another app or found
+in a watched folder, is converted to an EPUB inside the app (`data/mobi/`, which
+follows foliate-js, see `LICENSE-foliate-js`). The original is not changed or
+kept. The EPUB carries the
 MOBI's KOReader fingerprint, so a KOReader sync server sees the same book as a
-Kindle that has the MOBI. Only the percentage is synced for these books, with an
-empty `progress`: KOReader before #16611 (merged 2026-12-24, so v2026.07.2 too)
-goes to the first page instead. Watched folders still list EPUBs only. The test
-books are made by `tools/make_mobi_fixtures.py`.
+Kindle that has the MOBI. Only the percentage is synced for these books and for EPUBs
+without an exact place, such as those in watched folders. `progress` is empty
+then: KOReader before #16611 (merged 2026-12-24, so v2026.07.2 too) goes to the
+first page instead. The test books are made by `tools/make_mobi_fixtures.py`.
+
+Nothing is written to a watched folder for a MOBI, and the app does not offer to
+delete one. Syncthing's `.stversions` is skipped. When a file goes from the
+folder, a book that was opened or marked leaves the shelf but keeps its reading
+and notes, and is back when the file is, also elsewhere in the folder. It is
+listed under hidden books until then. A new version of a MOBI at the same place
+with the same title and author keeps the entry.
 
 Nearo is off until a reading key is pasted in Settings. After that, leaving a
 book sends `PUT {"books": [{id, title, author, percent, lastRead, finished}]}`

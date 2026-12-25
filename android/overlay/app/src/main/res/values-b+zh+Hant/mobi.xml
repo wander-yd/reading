@@ -2,4 +2,5 @@
 <resources>
     <string name="mobi_protected">這本 MOBI 有版權保護（DRM），無法在這裡閱讀。</string>
     <string name="mobi_unreadable">無法開啟這本 MOBI，檔案可能已損壞。</string>
+    <string name="hidden_book_file_missing">檔案已不在監視的資料夾裡。檔案回來後，這本書會自動出現。</string>
 </resources>
