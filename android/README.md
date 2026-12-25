@@ -44,3 +44,18 @@ The `Android reader` workflow builds the APK, runs Liseur's unit tests, and
 opens a book on an emulator and sends its progress to a stand-in server. The APK
 is signed with the key in the `ANDROID_KEYSTORE` and
 `ANDROID_KEYSTORE_PASSWORD` secrets, so each version installs over the last one.
+
+## Releases
+
+A push to a `claude/` branch or the default branch that passes all three jobs is
+published by `tools/publish.sh` as the pre-release `0.0.N`, with `N` = 1000 +
+the workflow run number. The five newest are kept. A commit that does not
+contain the last released one is not published, so merge that tag (with a merge
+commit, not a squash) before building further work.
+
+On the phone, add `https://github.com/wander-yd/reading` to
+[Obtainium](https://github.com/ImranR98/Obtainium) with "Include prereleases"
+on. The plugin's releases have no APK, so Obtainium passes over them. BRAT
+takes the highest version number, so it stays on the plugin while app versions
+are `0.0.x`.
+
