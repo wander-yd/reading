@@ -9,6 +9,8 @@ export interface Chapter {
   heading: string;
   /** false for files outside the reading order, such as pop-up footnotes. */
   linear: boolean;
+  /** 1-based position in the spine. KOReader numbers chapters this way, missing files included. */
+  fragment: number;
 }
 
 export interface Book {
@@ -121,9 +123,12 @@ export function parseEpub(file: Uint8Array): Book {
   const labels = tocLabels(files, tocPaths);
 
   const chapters: Chapter[] = [];
+  let fragment = 0;
   for (const ref of pkg?.spine?.itemref ?? []) {
     const item = manifest.get(ref.idref);
-    if (!item || !files[item.path]) continue;
+    if (!item) continue;
+    fragment++;
+    if (!files[item.path]) continue;
     const html = decoder.decode(files[item.path]);
     // The file's own heading first: tables of contents often point at the wrong file.
     const heading = visibleText(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i.exec(html)?.[1] ?? "");
@@ -132,6 +137,7 @@ export function parseEpub(file: Uint8Array): Book {
       chars: visibleText(html).length,
       heading: heading || labels.get(item.path) || "",
       linear: ref.linear !== "no",
+      fragment,
     });
   }
 
