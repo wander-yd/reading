@@ -233,6 +233,8 @@ def shelved(title):
 
 
 def wait_shelf(expected, name, timeout=60):
+    # The start page only counts the books that were not opened yet.
+    tap_text("書庫")
     end = time.time() + timeout
     while time.time() < end:
         titles = {title: shelved(title) for title in expected}
