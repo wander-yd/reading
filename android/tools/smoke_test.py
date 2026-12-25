@@ -1,6 +1,6 @@
 """Install the APK on the running emulator, open the Chinese sample book, turn
-pages, and send the progress to a stand-in for Nearo, leaving a screenshot of
-every step.
+pages, send the progress to a stand-in for Nearo, and read a MOBI, leaving a
+screenshot of every step.
 
 usage: smoke_test.py APK OUTPUT_DIR
 """
@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PACKAGE = "com.chmouel.liseur.reading"
+MOBI = Path(__file__).parents[1] / "overlay/app/src/test/resources/mobi/gbk.mobi"
 
 
 def adb(*args, binary=False):
@@ -202,6 +203,30 @@ if later["id"] != book["id"] or later["lastRead"] <= book["lastRead"]:
     raise SystemExit("the reading done offline looks wrong")
 open_nearo_settings()
 shot("17-nearo-sent")
+
+# A MOBI opened from another app is converted, read, and sent like any book.
+adb("push", str(MOBI), "/data/local/tmp/book.mobi")
+adb("shell", "chmod", "644", "/data/local/tmp/book.mobi")
+adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "file:///data/local/tmp/book.mobi",
+    "-t", "application/x-mobipocket-ebook", "-n", f"{PACKAGE}/com.chmouel.liseur.reader.ReaderActivity")
+time.sleep(15)
+mobi_pages = [shot("18-mobi")]
+for step in range(19, 22):
+    swipe_up()
+    time.sleep(1)
+    swipe_up()
+    time.sleep(3)
+    mobi_pages.append(shot(f"{step}-mobi"))
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
+end = time.time() + 180
+while time.time() < end and received[-1][2][0]["title"] != "测试书":
+    time.sleep(1)
+[mobi] = received[-1][2]
+print("sent for the MOBI:", json.dumps(mobi, ensure_ascii=False))
+if mobi["title"] != "测试书" or not 0 < mobi["percent"] < 100:
+    raise SystemExit("the progress in the MOBI looks wrong")
+if len(set(mobi_pages)) < 3:
+    raise SystemExit("swiping did not scroll the MOBI")
 
 log = adb("logcat", "-d", "-b", "crash")
 (out / "crash.txt").write_text(log)

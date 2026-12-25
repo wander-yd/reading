@@ -1,0 +1,322 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 7badb90..ebaba09 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -105,6 +105,9 @@
+                 <category android:name="android.intent.category.DEFAULT" />
+                 <data android:scheme="content" android:mimeType="application/epub+zip" />
+                 <data android:scheme="file" android:mimeType="application/epub+zip" />
++                <data android:mimeType="application/x-mobipocket-ebook" />
++                <data android:mimeType="application/vnd.amazon.ebook" />
++                <data android:mimeType="application/vnd.amazon.mobi8-ebook" />
+             </intent-filter>
+         </activity>
+ 
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/MainActivity.kt b/app/src/main/kotlin/com/chmouel/liseur/MainActivity.kt
+index d43c755..38be46e 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/MainActivity.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/MainActivity.kt
+@@ -343,6 +343,14 @@ class MainActivity : ComponentActivity() {
+     }
+ }
+ 
++/** What "Add book" offers. Many file managers do not know a MOBI and call it a plain stream of bytes. */
++private val BOOK_MIME_TYPES = arrayOf(
++    "application/epub+zip",
++    "application/x-mobipocket-ebook",
++    "application/vnd.amazon.ebook",
++    "application/vnd.amazon.mobi8-ebook",
++    "application/octet-stream",
++)
+ private const val SOURCE_URL = "https://github.com/chmouel/liseur"
+ private const val SPONSOR_URL = "https://github.com/sponsors/chmouel"
+ 
+@@ -1642,6 +1650,17 @@ private fun LibraryRoute(
+         )
+     }
+ 
++    val unreadableMobi by viewModel.unreadableMobi.collectAsStateWithLifecycle()
++    unreadableMobi?.let { mobi ->
++        AlertDialog(
++            onDismissRequest = viewModel::dismissUnreadableMobi,
++            text = { Text(stringResource(if (mobi.isProtected) R.string.mobi_protected else R.string.mobi_unreadable)) },
++            confirmButton = {
++                TextButton(onClick = viewModel::dismissUnreadableMobi) { Text(stringResource(android.R.string.ok)) }
++            },
++        )
++    }
++
+     val alreadyShelved by viewModel.alreadyShelved.collectAsStateWithLifecycle()
+     alreadyShelved?.let { book ->
+         AlertDialog(
+@@ -1962,7 +1981,7 @@ private fun LibraryRoute(
+                 translateReady,
+             )
+         },
+-        onAddBook = { openBook.launchPicker(context, arrayOf("application/epub+zip")) },
++        onAddBook = { openBook.launchPicker(context, BOOK_MIME_TYPES) },
+         onAddFolder = { addFolder.launchPicker(context, null) },
+         onBookSelected = { book ->
+             book.openableUri()?.let {
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncClient.kt b/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncClient.kt
+index 4ebe382..798a3a7 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncClient.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncClient.kt
+@@ -160,7 +160,8 @@ class KosyncClient(
+         percentage: Double,
+         /**
+          * Where the reader is, for KOReader's engine: a CRe XPath when one
+-         * was derived, and null for the percentage as a bare string.
++         * was derived, and null for the percentage as a bare string,
++         * or empty to have KOReader go by the percentage.
+          */
+         progress: String?,
+         device: String,
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncPositionSync.kt b/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncPositionSync.kt
+index 9601616..d8d92fd 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncPositionSync.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncPositionSync.kt
+@@ -51,7 +51,8 @@ private data class BookOutcome(
+ /**
+  * The exact place a push can name a book by, when one can be derived
+  * from [locatorJson]: a CRe XPath for [document], or null for the
+- * percentage.
++ * percentage. Empty for a book KOReader reads in another format, where only
++ * the percentage means anything.
+  */
+ fun interface KosyncPointerSource {
+     suspend fun pointer(book: Book, document: String, locatorJson: String?): String?
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncProgressPointer.kt b/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncProgressPointer.kt
+index d1ed3c9..922eff5 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncProgressPointer.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncProgressPointer.kt
+@@ -6,6 +6,7 @@ import com.chmouel.liseur.data.bookorbit.BookOrbitEpubPackage
+ import com.chmouel.liseur.data.db.Book
+ import com.chmouel.liseur.data.db.BookDao
+ import com.chmouel.liseur.data.library.openableUri
++import com.chmouel.liseur.data.mobi.MobiToEpub
+ import com.chmouel.liseur.domain.BookFingerprints
+ import com.chmouel.liseur.reader.ResourceAddress
+ import com.chmouel.liseur.reader.progress.ExactLocatorAnchor
+@@ -28,7 +29,8 @@ import org.readium.r2.shared.publication.Locator
+  * through the book the reader is, never which words they were on, and
+  * turning one into the other would claim a precision nobody measured
+  * (liseur-sync ADR-0059). Everything else answers null, which the caller
+- * sends as the percentage it always has; a push never fails here.
++ * sends as the percentage it always has; a push never fails here. A book
++ * converted from a MOBI answers an empty string, see [isMobi].
+  *
+  * **Only `file://`.** A `content://` book would have to be copied out of
+  * its provider to be opened as an archive, which is a whole file per
+@@ -50,7 +52,7 @@ class KosyncProgressPointer(
+     override suspend fun pointer(book: Book, document: String, locatorJson: String?): String? =
+         withContext(Dispatchers.IO) {
+             try {
+-                derive(book, document, locatorJson)
++                if (isMobi(book, document)) "" else derive(book, document, locatorJson)
+             } catch (cancelled: CancellationException) {
+                 throw cancelled
+             } catch (e: Exception) {
+@@ -59,6 +61,15 @@ class KosyncProgressPointer(
+             }
+         }
+ 
++    /**
++     * Whether KOReader reads this book as the MOBI it was converted from. No
++     * path in the EPUB leads anywhere there, and KOReader opens the first page
++     * for one it cannot follow, the bare percentage included. It goes by the
++     * percentage when the progress is empty (KOReader #16611).
++     */
++    private fun isMobi(book: Book, document: String): Boolean =
++        localFile(book)?.inputStream()?.use(MobiToEpub::sourcePartialMd5) == document
++
+     private suspend fun derive(book: Book, document: String, locatorJson: String?): String? {
+         val locator = locatorJson
+             ?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/BookBackupRepository.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/BookBackupRepository.kt
+index 124c886..cda7423 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/library/BookBackupRepository.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/BookBackupRepository.kt
+@@ -238,7 +238,7 @@ class BookBackupRepository(
+                     alreadyPresent += recordsForSha.size
+                     recordsForSha.forEach { aliases[it.bookId] = result.book.url }
+                 }
+-                ImportResult.Failed, ImportResult.WebPage -> {
++                ImportResult.Failed, ImportResult.WebPage, is ImportResult.UnreadableMobi -> {
+                     failures += recordsForSha.size
+                     // The plan already refused every other match for this book, so its data
+                     // stays under the archived URL instead of being re-matched by title.
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/BookFingerprintStore.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/BookFingerprintStore.kt
+index a9c1428..b6e1b68 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/library/BookFingerprintStore.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/BookFingerprintStore.kt
+@@ -7,6 +7,7 @@ import android.util.Log
+ import com.chmouel.liseur.data.db.Book
+ import com.chmouel.liseur.data.db.BookFingerprintRow
+ import com.chmouel.liseur.data.db.WorkIdentityDao
++import com.chmouel.liseur.data.mobi.MobiToEpub
+ import com.chmouel.liseur.domain.BookFingerprint
+ import com.chmouel.liseur.domain.BookFingerprints
+ import java.io.IOException
+@@ -93,7 +94,11 @@ class BookFingerprintStore(
+ 
+     private suspend fun read(url: String): BookFingerprint? = withContext(Dispatchers.IO) {
+         try {
+-            context.contentResolver.openInputStream(Uri.parse(url))?.use(BookFingerprints::of)
++            val resolver = context.contentResolver
++            val fingerprint = resolver.openInputStream(Uri.parse(url))?.use(BookFingerprints::of)
++            // A KOReader device has the MOBI this was converted from, and names the book by that.
++            val source = resolver.openInputStream(Uri.parse(url))?.use(MobiToEpub::sourcePartialMd5)
++            if (source == null) fingerprint else fingerprint?.copy(partialMd5 = source)
+         } catch (e: IOException) {
+             Log.i(TAG, "Could not read the file to fingerprint it", e)
+             null
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
+index 4e58b21..9327602 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
+@@ -7,6 +7,8 @@ import android.graphics.BitmapFactory
+ import android.net.Uri
+ import com.chmouel.liseur.data.remote.BOOK_HEADER_BYTES
+ import com.chmouel.liseur.data.remote.isHtmlBookResponse
++import com.chmouel.liseur.data.mobi.MobiException
++import com.chmouel.liseur.data.mobi.MobiToEpub
+ import java.io.IOException
+ import okio.buffer
+ import okio.source
+@@ -31,6 +33,7 @@ import com.chmouel.liseur.domain.SeriesMetadata
+ import com.chmouel.liseur.domain.isSameWork
+ import com.chmouel.liseur.domain.workIdOf
+ import java.io.File
++import java.security.DigestOutputStream
+ import java.security.MessageDigest
+ import java.util.Locale
+ import kotlinx.coroutines.CoroutineScope
+@@ -77,6 +80,9 @@ sealed interface ImportResult {
+     /** The file could not be read as a book at all. */
+     data object Failed : ImportResult
+     data object WebPage : ImportResult
++
++    /** A MOBI that could not be turned into an EPUB, because of its DRM or because it is damaged. */
++    data class UnreadableMobi(val isProtected: Boolean) : ImportResult
+ }
+ 
+ /**
+@@ -255,6 +261,7 @@ class LocalLibraryRepository(
+     suspend fun importBook(uri: Uri): ImportResult = importLock.withLock {
+         val url = uri.toAbsoluteUrl() ?: return@withLock ImportResult.Failed
+         if (isPickedWebPage(uri)) return@withLock ImportResult.WebPage
++        if (isMobi(uri)) return@withLock importMobi(uri)
+         alreadyShelved(url)?.let { book ->
+             val staleBinding = book.openableUrl != null && !isOpenableUriReadable(book.openableUri())
+             if (book.openableUrl == null || staleBinding) {
+@@ -603,6 +610,13 @@ class LocalLibraryRepository(
+      */
+     suspend fun importExternalBook(uri: Uri): Book? = importLock.withLock {
+         val incoming = uri.toAbsoluteUrl() ?: return@withLock null
++        if (isMobi(uri)) {
++            return@withLock when (val result = importMobi(uri)) {
++                is ImportResult.Added -> result.book
++                is ImportResult.AlreadyShelved -> result.book
++                else -> null
++            }
++        }
+         // A book arriving from a file manager is very often one the
+         // library already has under the spelling a folder scan gave it,
+         // so ask what the file is and not only what it is called.
+@@ -720,6 +734,58 @@ class LocalLibraryRepository(
+         }
+     }
+ 
++    private suspend fun isMobi(uri: Uri): Boolean = withContext(Dispatchers.IO) {
++        try {
++            context.contentResolver.openInputStream(uri)?.use(MobiToEpub::isMobi) ?: false
++        } catch (_: IOException) {
++            false
++        } catch (_: SecurityException) {
++            false
++        }
++    }
++
++    /**
++     * Shelves a MOBI as the EPUB it converts to. The conversion is stored
++     * under the digest of its bytes, and the same MOBI always converts to the
++     * same bytes, so picking it again finds the book already there.
++     *
++     * The caller holds [importLock].
++     */
++    private suspend fun importMobi(uri: Uri): ImportResult {
++        val url = try {
++            convertIntoLibrary(uri)
++        } catch (e: MobiException) {
++            Log.w(TAG, "Could not convert $uri", e)
++            return ImportResult.UnreadableMobi(e.isProtected)
++        } catch (e: IOException) {
++            Log.w(TAG, "Could not convert $uri", e)
++            return ImportResult.Failed
++        } ?: return ImportResult.Failed
++        bookDao.getByUrl(url.toString())?.let { return shelveAgainOrReport(it) }
++        indexBook(url, source = null)?.let { return ImportResult.Added(it) }
++        dropCopiedFile(url)
++        return ImportResult.UnreadableMobi(isProtected = false)
++    }
++
++    private suspend fun convertIntoLibrary(uri: Uri): AbsoluteUrl? = withContext(Dispatchers.IO) {
++        val dir = File(context.filesDir, "books").apply { mkdirs() }
++        val mobi = File.createTempFile("import", ".mobi", context.cacheDir)
++        val spool = File.createTempFile("import", ".part", dir)
++        try {
++            context.contentResolver.openInputStream(uri)?.use { input ->
++                mobi.outputStream().use { input.copyTo(it) }
++            } ?: return@withContext null
++            val digest = MessageDigest.getInstance("SHA-256")
++            DigestOutputStream(spool.outputStream().buffered(), digest).use { MobiToEpub.convert(mobi, it) }
++            val target = File(dir, importedFileName(digest.digest()))
++            if (!target.exists() && !spool.renameTo(target)) throw IOException("Could not put the converted book at $target")
++            Uri.fromFile(target).toAbsoluteUrl()
++        } finally {
++            mobi.delete()
++            spool.delete()
++        }
++    }
++
+     /**
+      * Removes a file that [copyIntoLibrary] made and nothing came to
+      * reference. Only a `file:` URL in the app's own storage qualifies.
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/library/LibraryViewModel.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/library/LibraryViewModel.kt
+index fdf4d2f..69c29e4 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/library/LibraryViewModel.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/library/LibraryViewModel.kt
+@@ -778,10 +778,14 @@ class LibraryViewModel(
+     private val _pickedWebPage = MutableStateFlow(false)
+     val pickedWebPage = _pickedWebPage.asStateFlow()
+ 
++    private val _unreadableMobi = MutableStateFlow<ImportResult.UnreadableMobi?>(null)
++    val unreadableMobi = _unreadableMobi.asStateFlow()
++
+     fun dismissBrowserDownload() {
+         _browserDownloads.update { it.drop(1) }
+     }
+     fun dismissPickedWebPage() { _pickedWebPage.value = false }
++    fun dismissUnreadableMobi() { _unreadableMobi.value = null }
+ 
+     // Drops rather than waits. The one collector shows a snackbar, and
+     // showSnackbar() does not return until that snackbar is dismissed,
+@@ -2154,6 +2158,8 @@ class LibraryViewModel(
+                 }
+ 
+                 ImportResult.WebPage -> _pickedWebPage.value = true
++
++                is ImportResult.UnreadableMobi -> _unreadableMobi.value = result
+             }
+         }
+     }
+@@ -2198,7 +2204,7 @@ class LibraryViewModel(
+                     }
+                     is ImportResult.Added -> result.book
+                     is ImportResult.AlreadyShelved -> result.book
+-                    ImportResult.Failed, ImportResult.WebPage -> null
++                    ImportResult.Failed, ImportResult.WebPage, is ImportResult.UnreadableMobi -> null
+                 }
+                 val openable = book?.openableUri()
+                 if (openable != null) {

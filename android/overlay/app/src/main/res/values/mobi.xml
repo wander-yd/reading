@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mobi_protected">This MOBI has copy protection (DRM), so it cannot be read here.</string>
+    <string name="mobi_unreadable">This MOBI could not be opened. The file may be damaged.</string>
+</resources>
