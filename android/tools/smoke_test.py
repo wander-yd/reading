@@ -229,17 +229,18 @@ for name, mime, title in MOBIS:
     for _ in range(3):
         mobi_pages.append(shot(f"{step}-{name.split('.')[0]}"))
         step += 1
-        swipe_up()
-        time.sleep(1)
-        swipe_up()
-        time.sleep(3)
+        # The scrolling chosen above belongs to that book; this one has pages.
+        for _ in range(4):
+            adb("shell", "input", "tap", str(width * 9 // 10), str(height // 2))
+            time.sleep(1)
+        time.sleep(2)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     _, _, [mobi] = wait_for(before + 1, f"the progress in {name}")
     print(f"sent for {name}:", json.dumps(mobi, ensure_ascii=False))
     if mobi["title"] != title or not 0 < mobi["percent"] < 100:
         raise SystemExit(f"the progress in {name} looks wrong")
     if len(set(mobi_pages)) < 3:
-        raise SystemExit(f"swiping did not scroll {name}")
+        raise SystemExit(f"tapping the right edge did not turn pages in {name}")
 
 check_crash()
 if len(set(pages)) < 3:
