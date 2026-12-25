@@ -6,7 +6,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
-import java.time.LocalDateTime
+import java.util.GregorianCalendar
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -174,7 +174,7 @@ object MobiToEpub {
     }
 
     private fun ZipOutputStream.deflated(name: String, data: ByteArray) {
-        putNextEntry(ZipEntry(name).apply { setTimeLocal(TIME) })
+        putNextEntry(ZipEntry(name).apply { time = entryTime() })
         write(data)
         closeEntry()
     }
@@ -182,7 +182,7 @@ object MobiToEpub {
     private fun ZipOutputStream.stored(name: String, data: ByteArray) {
         putNextEntry(
             ZipEntry(name).apply {
-                setTimeLocal(TIME)
+                time = entryTime()
                 method = ZipEntry.STORED
                 size = data.size.toLong()
                 compressedSize = data.size.toLong()
@@ -193,9 +193,12 @@ object MobiToEpub {
         closeEntry()
     }
 
+    // The archive stores the local time, so this gives the same bytes in every
+    // time zone. ZipEntry.setTimeLocal would do, but needs Android 15.
+    private fun entryTime(): Long = GregorianCalendar(2000, 0, 1, 12, 0).timeInMillis
+
     private const val SOURCE_ENTRY = "META-INF/mobi-partial-md5"
     private val PARTIAL_MD5 = Regex("[0-9a-f]{32}")
-    private val TIME = LocalDateTime.of(2000, 1, 1, 0, 0)
     private const val CONTAINER =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
             "<container xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" version=\"1.0\"><rootfiles>" +

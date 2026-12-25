@@ -15,7 +15,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PACKAGE = "com.chmouel.liseur.reading"
-MOBI = Path(__file__).parents[1] / "overlay/app/src/test/resources/mobi/gbk.mobi"
+FIXTURES = Path(__file__).parents[1] / "overlay/app/src/test/resources/mobi"
+MOBIS = [
+    ("gbk.mobi", "application/x-mobipocket-ebook", "测试书"),
+    ("kf8.azw3", "application/vnd.amazon.mobi8-ebook", "測試書"),
+]
 
 
 def adb(*args, binary=False):
@@ -56,6 +60,13 @@ def tap_text(*labels, timeout=60):
         time.sleep(2)
     shot("failed")
     raise SystemExit(f"none of {labels} on screen; saw {[s for s in seen if s]}")
+
+
+def check_crash():
+    log = adb("logcat", "-d", "-b", "crash")
+    (out / "crash.txt").write_text(log)
+    if PACKAGE in log:
+        raise SystemExit("the app crashed:\n" + log)
 
 
 apk, out = sys.argv[1], Path(sys.argv[2])
@@ -205,33 +216,32 @@ open_nearo_settings()
 shot("17-nearo-sent")
 
 # A MOBI opened from another app is converted, read, and sent like any book.
-adb("push", str(MOBI), "/data/local/tmp/book.mobi")
-adb("shell", "chmod", "644", "/data/local/tmp/book.mobi")
-adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "file:///data/local/tmp/book.mobi",
-    "-t", "application/x-mobipocket-ebook", "-n", f"{PACKAGE}/com.chmouel.liseur.reader.ReaderActivity")
-time.sleep(15)
-mobi_pages = [shot("18-mobi")]
-for step in range(19, 22):
-    swipe_up()
-    time.sleep(1)
-    swipe_up()
-    time.sleep(3)
-    mobi_pages.append(shot(f"{step}-mobi"))
-adb("shell", "input", "keyevent", "KEYCODE_BACK")
-end = time.time() + 180
-while time.time() < end and received[-1][2][0]["title"] != "测试书":
-    time.sleep(1)
-[mobi] = received[-1][2]
-print("sent for the MOBI:", json.dumps(mobi, ensure_ascii=False))
-if mobi["title"] != "测试书" or not 0 < mobi["percent"] < 100:
-    raise SystemExit("the progress in the MOBI looks wrong")
-if len(set(mobi_pages)) < 3:
-    raise SystemExit("swiping did not scroll the MOBI")
+step = 18
+for name, mime, title in MOBIS:
+    before = len(received)
+    adb("push", str(FIXTURES / name), f"/data/local/tmp/{name}")
+    adb("shell", "chmod", "644", f"/data/local/tmp/{name}")
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"file:///data/local/tmp/{name}",
+        "-t", mime, "-n", f"{PACKAGE}/com.chmouel.liseur.reader.ReaderActivity")
+    time.sleep(15)
+    check_crash()
+    mobi_pages = []
+    for _ in range(3):
+        mobi_pages.append(shot(f"{step}-{name.split('.')[0]}"))
+        step += 1
+        swipe_up()
+        time.sleep(1)
+        swipe_up()
+        time.sleep(3)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    _, _, [mobi] = wait_for(before + 1, f"the progress in {name}")
+    print(f"sent for {name}:", json.dumps(mobi, ensure_ascii=False))
+    if mobi["title"] != title or not 0 < mobi["percent"] < 100:
+        raise SystemExit(f"the progress in {name} looks wrong")
+    if len(set(mobi_pages)) < 3:
+        raise SystemExit(f"swiping did not scroll {name}")
 
-log = adb("logcat", "-d", "-b", "crash")
-(out / "crash.txt").write_text(log)
-if PACKAGE in log:
-    raise SystemExit("the app crashed:\n" + log)
+check_crash()
 if len(set(pages)) < 3:
     raise SystemExit("tapping the right edge did not turn pages")
 if len(set(scrolled)) < 3:

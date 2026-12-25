@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.util.Random
+import java.util.TimeZone
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertArrayEquals
@@ -70,7 +71,17 @@ class MobiToEpubTest {
 
     @Test
     fun `the same MOBI always gives the same bytes`() {
-        assertArrayEquals(convert("both.mobi"), convert("both.mobi"))
+        val zone = TimeZone.getDefault()
+        try {
+            val books = listOf("UTC", "Asia/Taipei", "America/New_York").map {
+                TimeZone.setDefault(TimeZone.getTimeZone(it))
+                convert("both.mobi")
+            }
+            assertArrayEquals(books[0], books[1])
+            assertArrayEquals(books[0], books[2])
+        } finally {
+            TimeZone.setDefault(zone)
+        }
     }
 
     @Test
