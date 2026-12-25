@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index da84d0d..7fcb23c 100644
+index da84d0d..778b270 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -105,8 +105,8 @@ android {
@@ -9,7 +9,7 @@ index da84d0d..7fcb23c 100644
 -            applicationIdSuffix = ".dev"
 -            versionNameSuffix = "-dev"
 +            applicationIdSuffix = ".reading"
-+            versionNameSuffix = "-reading.2"
++            versionNameSuffix = "-reading.3"
              isMinifyEnabled = false
              // Physical 64-bit ARM phones only; dropping the other ABIs trims ~45 MB from the Play APK.
              ndk {
@@ -70,6 +70,62 @@ index 04db8f3..4a0f74d 100644
              android:targetClass="com.chmouel.liseur.MainActivity" />
      </shortcut>
  </shortcuts>
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
+index 9cfc37a..4bdf08f 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
+@@ -59,6 +59,7 @@ import com.chmouel.liseur.data.liseursync.LiseurSyncUploadClient
+ import com.chmouel.liseur.data.liseursync.RemoteStatsCache
+ import com.chmouel.liseur.data.liseursync.RemoteStatsRefresh
+ import com.chmouel.liseur.data.liseursync.WorkResolver
++import com.chmouel.liseur.data.nearo.NearoReading
+ import com.chmouel.liseur.data.remote.AndroidLocalNetworkAccess
+ import com.chmouel.liseur.data.remote.BookUploadRepository
+ import com.chmouel.liseur.data.remote.BrowseCatalogRepository
+@@ -97,6 +98,7 @@ import com.chmouel.liseur.sync.LatestPositionSync
+ import com.chmouel.liseur.sync.LibrarySyncBackend
+ import com.chmouel.liseur.sync.LibrarySyncSwitchCoordinator
+ import com.chmouel.liseur.sync.LiveSyncConnector
++import com.chmouel.liseur.sync.NearoReadingWorker
+ import com.chmouel.liseur.sync.PositionSyncCoordinator
+ import com.chmouel.liseur.sync.PositionSyncWorker
+ import com.chmouel.liseur.sync.ReadingPositionPublisher
+@@ -108,6 +110,7 @@ import com.chmouel.liseur.translate.SavedTranslations
+ import com.chmouel.liseur.translate.TranslateFeature
+ import com.chmouel.liseur.translate.TranslateFeatureFactory
+ import com.chmouel.liseur.translate.TranslationCacheDatabase
++import com.chmouel.liseur.tts.ApiKeyStore
+ import com.chmouel.liseur.tts.ServerKeys
+ import com.chmouel.liseur.ui.eink.EInkDisplay
+ import com.chmouel.liseur.ui.eink.OnyxEInkDisplay
+@@ -520,6 +523,19 @@ class AppContainer(
+             dao = database.workIdentityDao(),
+         )
+ 
++    private val nearoKey = ApiKeyStore(context.applicationContext, "nearo-key", "liseur.nearo")
++
++    /** Sends how far each book has been read to Nearo, once a key is pasted. */
++    val nearoReading by lazy {
++        NearoReading(
++            keys = nearoKey,
++            ledgerFile = File(appContext.noBackupFilesDir, "nearo-reading.json"),
++            progress = database.readingProgressDao()::getAll,
++            book = database.bookDao()::getByUrl,
++            fileHash = { bookFingerprints.of(it)?.sha256 },
++        )
++    }
++
+     val libraryRepository =
+         LocalLibraryRepository(
+             context = context.applicationContext,
+@@ -1329,6 +1345,7 @@ class AppContainer(
+             latestSync = latestPositionSync,
+             scheduleClose = {
+                 PositionSyncWorker.pushBook(context.applicationContext, it)
++                if (nearoKey.configured.value) NearoReadingWorker.enqueue(context.applicationContext)
+                 readingTracker.bookChanged(it)
+             },
+             onError = { message, error -> Log.e("reading-position", message, error) },
 diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/settings/AppSettings.kt b/app/src/main/kotlin/com/chmouel/liseur/data/settings/AppSettings.kt
 index 3874f78..a796e92 100644
 --- a/app/src/main/kotlin/com/chmouel/liseur/data/settings/AppSettings.kt
@@ -323,6 +379,33 @@ index ac79413..860ba05 100644
              }
              return entries.firstOrNull {
                  it.tag != null && Locale.forLanguageTag(it.tag).language == locale.language
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt
+index 03fa9a5..678c250 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt
+@@ -392,6 +392,8 @@ fun SettingsScreen(
+                         },
+                         modifier = Modifier.settingsAnchor(SettingsEntries.ServerAccount),
+                     )
++                    RowDivider()
++                    NearoSettingsEntry(Modifier.settingsAnchor(SettingsEntries.Nearo))
+                 }
+ 
+                 SettingsGroup(stringResource(R.string.settings_intelligence)) {
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt
+index f05103b..254a407 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt
+@@ -91,6 +91,9 @@ object SettingsEntries {
+         "server_account", Route.Settings, R.string.server_account, R.string.settings_account_search_summary,
+         R.string.settings_library,
+     )
++    val Nearo = entry(
++        "nearo", Route.Settings, R.string.nearo_title, R.string.nearo_not_connected, R.string.settings_library,
++    )
+     val Translation = entry(
+         "translation", Route.Settings, R.string.translation_settings_title, section = R.string.settings_intelligence,
+     )
 diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/settings/AppSettingsRepositoryTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/settings/AppSettingsRepositoryTest.kt
 index f0bb098..7542820 100644
 --- a/app/src/test/kotlin/com/chmouel/liseur/data/settings/AppSettingsRepositoryTest.kt

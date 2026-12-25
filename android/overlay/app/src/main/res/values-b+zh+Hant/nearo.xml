@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nearo_title">Nearo</string>
+    <string name="nearo_not_connected">把閱讀進度自動傳到 Nearo</string>
+    <string name="nearo_connected">已連線，離開書本時會自動傳送</string>
+    <string name="nearo_last_sent">上次傳送：%1$s</string>
+    <string name="nearo_waiting">還沒送出，稍後會自動再試</string>
+    <string name="nearo_key_refused">Nearo 不接受這組金鑰，請貼上新的</string>
+    <string name="nearo_explanation">貼上在 Nearo 設定裡產生的閱讀金鑰。之後每次離開書本，就會傳送書名、作者、進度、最後閱讀時間和是否讀完。不會傳送書的內容和螢光標記，隱藏的書也不會傳送。</string>
+    <string name="nearo_key">閱讀金鑰</string>
+    <string name="nearo_key_invalid">這看起來不是閱讀金鑰</string>
+    <string name="nearo_save">儲存</string>
+    <string name="nearo_stop">停止傳送</string>
+</resources>

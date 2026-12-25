@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nearo_title">Nearo</string>
+    <string name="nearo_not_connected">Send reading progress to Nearo automatically</string>
+    <string name="nearo_connected">Connected. Progress is sent when you leave a book</string>
+    <string name="nearo_last_sent">Last sent: %1$s</string>
+    <string name="nearo_waiting">Not sent yet. It will try again by itself</string>
+    <string name="nearo_key_refused">Nearo refused the key. Paste a new one</string>
+    <string name="nearo_explanation">Paste the reading key made in Nearo\'s settings. From then on, leaving a book sends its title, author, progress, last read date and whether you finished it. The text of the book and your highlights are never sent, and hidden books are left out.</string>
+    <string name="nearo_key">Reading key</string>
+    <string name="nearo_key_invalid">This does not look like a reading key</string>
+    <string name="nearo_save">Save</string>
+    <string name="nearo_stop">Stop sending</string>
+</resources>

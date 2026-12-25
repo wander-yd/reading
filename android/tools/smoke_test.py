@@ -1,13 +1,17 @@
-"""Install the APK on the running emulator, open the Chinese sample book and
-turn pages, leaving a screenshot of every step.
+"""Install the APK on the running emulator, open the Chinese sample book, turn
+pages, and send the progress to a stand-in for Nearo, leaving a screenshot of
+every step.
 
 usage: smoke_test.py APK OUTPUT_DIR
 """
+import json
 import re
 import subprocess
 import sys
+import threading
 import time
 import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PACKAGE = "com.chmouel.liseur.reading"
@@ -108,6 +112,96 @@ for _ in range(30):
     time.sleep(1)
 time.sleep(3)
 shot("14-scroll-far")
+
+received = []
+
+
+class Nearo(BaseHTTPRequestHandler):
+    def do_PUT(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        received.append((self.path, self.headers["Authorization"], json.loads(body)["books"]))
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+def wait_for(count, what, timeout=180):
+    end = time.time() + timeout
+    while time.time() < end:
+        if len(received) >= count:
+            return received[count - 1]
+        time.sleep(1)
+    shot("failed")
+    raise SystemExit(f"{what} never reached the server; it has {received}")
+
+
+def launch(action):
+    adb("shell", "am", "start", "-W", "-a", action, "-n", f"{PACKAGE}/com.chmouel.liseur.MainActivity")
+    time.sleep(10)
+
+
+def read_on():
+    launch("com.chmouel.liseur.action.CONTINUE_READING")
+    for _ in range(5):
+        swipe_up()
+        time.sleep(1)
+    time.sleep(2)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+
+
+def open_nearo_settings():
+    launch("com.chmouel.liseur.action.LIBRARY")
+    tap_text("設定")
+    time.sleep(3)
+    for _ in range(6):
+        if "Nearo" in {n.get("text") for n in nodes()}:
+            break
+        swipe_up()
+        time.sleep(2)
+
+
+# 10.0.2.2 is this machine, seen from the emulator.
+threading.Thread(target=ThreadingHTTPServer(("", 8099), Nearo).serve_forever, daemon=True).start()
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
+time.sleep(3)
+open_nearo_settings()
+shot("15-settings")
+tap_text("Nearo")
+time.sleep(2)
+tap_text("閱讀金鑰")
+adb("shell", "input", "text", "http://10.0.2.2:8099/api/reading%snearo-read-smoke")
+time.sleep(2)
+shot("16-nearo-key")
+tap_text("儲存")
+check = wait_for(1, "the check of the key")
+if check != ("/api/reading", "Bearer nearo-read-smoke", []):
+    raise SystemExit(f"the check of the key was wrong: {check}")
+time.sleep(5)
+if len(received) != 1:
+    raise SystemExit(f"reading from before the key was pasted was sent: {received}")
+read_on()
+_, _, [book] = wait_for(2, "the reading progress")
+print("sent:", json.dumps(book, ensure_ascii=False))
+if set(book) != {"id", "title", "author", "percent", "lastRead", "finished"}:
+    raise SystemExit("other fields than the agreed ones were sent")
+if not re.fullmatch("[0-9a-f]{64}", book["id"]) or not book["title"] or not 0 < book["percent"] < 100:
+    raise SystemExit("the reading progress looks wrong")
+
+time.sleep(5)
+before = len(received)
+adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
+time.sleep(5)
+read_on()
+time.sleep(15)
+if len(received) != before:
+    raise SystemExit("something was sent without a network")
+adb("shell", "cmd", "connectivity", "airplane-mode", "disable")
+_, _, [later] = wait_for(before + 1, "the reading done offline", timeout=300)
+print("sent after being offline:", json.dumps(later, ensure_ascii=False))
+if later["id"] != book["id"] or later["lastRead"] <= book["lastRead"]:
+    raise SystemExit("the reading done offline looks wrong")
+open_nearo_settings()
+shot("17-nearo-sent")
 
 log = adb("logcat", "-d", "-b", "crash")
 (out / "crash.txt").write_text(log)
