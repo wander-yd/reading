@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lithium_import">匯入 Lithium 的進度</string>
+    <string name="lithium_import_detail">選一個 .libak 備份檔，這裡較新的進度會保留</string>
+    <string name="lithium_import_running">匯入中…</string>
+    <string name="lithium_import_unreadable">這個檔案不是能讀取的 Lithium 備份。</string>
+    <string name="lithium_import_moved">已搬過來：%1$d 本</string>
+    <string name="lithium_import_kept">這裡的進度相同或較新，所以沒有更動：%1$d 本</string>
+    <string name="lithium_import_failed">找不到讀到的位置，沒有搬過來：%1$d 本</string>
+    <string name="lithium_import_missing">備份裡有、但書庫裡沒有的書：%1$d 本。把同一個 EPUB 檔加進書庫，再匯入一次就行。</string>
+</resources>

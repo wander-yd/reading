@@ -1,9 +1,11 @@
 """Install the APK on the running emulator, open the Chinese sample book, turn
-pages, send the progress to a stand-in for Nearo, and read a MOBI, leaving a
-screenshot of every step.
+pages, send the progress to a stand-in for Nearo, read a MOBI, and import a Lithium
+backup, leaving a screenshot of every step.
 
 usage: smoke_test.py APK OUTPUT_DIR
 """
+import hashlib
+import io
 import json
 import re
 import subprocess
@@ -11,6 +13,7 @@ import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -284,6 +287,106 @@ for name, mime, title in MOBIS:
         raise SystemExit(f"the progress in {name} looks wrong")
     if len(set(mobi_pages)) < 3:
         raise SystemExit(f"tapping the right edge did not turn pages in {name}")
+
+
+
+def stored_zip(files):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", zipfile.ZIP_STORED) as archive:
+        for name, content in files:
+            archive.writestr(name, content)
+    return data.getvalue()
+
+
+def field(number, value):
+    """A protobuf field: a number, or bytes."""
+    def varint(n):
+        encoded = b""
+        while n >= 0x80:
+            encoded += bytes([n & 0x7F | 0x80])
+            n >>= 7
+        return encoded + bytes([n])
+    if isinstance(value, int):
+        return varint(number * 8) + varint(value)
+    return varint(number * 8 + 2) + varint(len(value)) + value
+
+
+# A book that Lithium left halfway through the third of its four chapters.
+CHAPTERS = range(1, 5)
+epub = stored_zip([
+    ("mimetype", "application/epub+zip"),
+    ("META-INF/container.xml",
+     '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+     '<rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles>'
+     '</container>'),
+    ("OEBPS/book.opf",
+     '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
+     '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">lithium-test</dc:identifier>'
+     '<dc:title>LithiumTest</dc:title><dc:language>en</dc:language></metadata><manifest>'
+     + "".join(f'<item id="c{n}" href="c{n}.xhtml" media-type="application/xhtml+xml"/>' for n in CHAPTERS)
+     + "</manifest><spine>" + "".join(f'<itemref idref="c{n}"/>' for n in CHAPTERS) + "</spine></package>"),
+    *((f"OEBPS/c{n}.xhtml",
+       '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body>'
+       + "".join(f"<p>Chapter {n}, paragraph {p}. " + "Some words to read. " * 20 + "</p>" for p in range(100))
+       + "</body></html>") for n in CHAPTERS),
+])
+position = json.dumps({"position": 0.5, "url": "OEBPS/c3.xhtml"}).encode()
+libak = stored_zip([("data", b"".join(
+    field(3, field(1, md5.encode()) + field(2, position) + field(5, 1_700_000_000_000))
+    for md5 in (hashlib.md5(epub).hexdigest(), "e" * 32)
+))])
+(out / "lithium.epub").write_bytes(epub)
+(out / "lithium.libak").write_bytes(libak)
+adb("push", str(out / "lithium.epub"), f"{FOLDER}/lithium.epub")
+adb("push", str(out / "lithium.libak"), "/sdcard/Download/lithium.libak")
+restart()
+wait_shelf({"LithiumTest": True}, "24-lithium-shelf")
+
+
+def import_lithium():
+    launch("com.chmouel.liseur.action.LIBRARY")
+    tap_text("設定")
+    time.sleep(3)
+    for _ in range(6):
+        if "匯入 Lithium 的進度" in {n.get("text") for n in nodes()}:
+            break
+        swipe_up()
+        time.sleep(2)
+    tap_text("匯入 Lithium 的進度")
+    time.sleep(4)
+    if not shelved("lithium.libak"):
+        tap_text("Show roots")
+        time.sleep(2)
+        tap_text("Downloads")
+        time.sleep(3)
+    shot("25-lithium-picker")
+    tap_text("lithium.libak")
+    time.sleep(10)
+
+
+import_lithium()
+shot("26-lithium-imported")
+for expected in ("已搬過來：1 本", "LithiumTest", "書庫裡沒有的書：1 本"):
+    if not shelved(expected):
+        raise SystemExit(f"the import does not say {expected}: {[n.get('text') for n in nodes() if n.get('text')]}")
+tap_text("關閉")
+before = len(received)
+tap_text("書庫")
+time.sleep(3)
+tap_text("LithiumTest")
+time.sleep(10)
+labels = {n.get("text") for n in nodes()}
+if "開啟" in labels:
+    tap_text("開啟")
+    time.sleep(10)
+shot("27-lithium-open")
+adb("shell", "input", "tap", str(width * 9 // 10), str(height // 2))
+time.sleep(3)
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
+_, _, [resumed] = wait_for(before + 1, "the progress in the book from Lithium")
+print("sent for the book from Lithium:", json.dumps(resumed, ensure_ascii=False))
+if resumed["title"] != "LithiumTest" or not 55 <= resumed["percent"] <= 70:
+    raise SystemExit("the book did not open where Lithium left it")
 
 check_crash()
 if len(set(pages)) < 3:

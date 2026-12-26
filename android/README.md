@@ -12,8 +12,8 @@ commit in `UPSTREAM`, with our changes on top:
   spacing. The "Aa" sheet switches between turning pages and scrolling.
 - `overlay/`: files copied over the checkout: the Traditional Chinese strings,
   the code that sends reading progress to Nearo (`data/nearo/`), and the MOBI
-  converter (`data/mobi/`). Regenerate the translated files except `nearo.xml`
-  and `mobi.xml` with `tools/make_zh_hant.py` after
+  converter (`data/mobi/`). Regenerate the translated files except
+  `nearo.xml`, `mobi.xml` and `lithium.xml` with `tools/make_zh_hant.py` after
   moving `UPSTREAM`.
 
 A MOBI or AZW3 file without DRM, added by hand, opened from another app or found
@@ -39,6 +39,12 @@ with the key as a bearer token, for reading done since the key was pasted. The
 address is `NearoTarget.DEFAULT_URL`; pasting `<address> <key>` uses another
 one, which must be https unless it is on the local network. The key is kept
 encrypted on the phone and never belongs in this repository.
+
+Settings > Library > Import progress from Lithium reads a `.libak` backup
+(`data/library/LithiumBackup.kt`). A book is matched by the MD5 of its file and
+goes to the chapter and place Lithium left it at, dated when Lithium last opened
+it. Reading done later in this app is kept. Highlights and bookmarks are not
+imported.
 
 The `Android reader` workflow builds the APK, runs Liseur's unit tests, and
 opens a book on an emulator and sends its progress to a stand-in server. The APK

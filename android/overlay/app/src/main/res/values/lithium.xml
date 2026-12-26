@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lithium_import">Import progress from Lithium</string>
+    <string name="lithium_import_detail">Pick a .libak backup. Later reading in this app is kept</string>
+    <string name="lithium_import_running">Importing…</string>
+    <string name="lithium_import_unreadable">This file could not be read as a Lithium backup.</string>
+    <string name="lithium_import_moved">Books moved to where Lithium left them: %1$d</string>
+    <string name="lithium_import_kept">Books left alone, because this app has the same or later reading: %1$d</string>
+    <string name="lithium_import_failed">Books whose place could not be brought over: %1$d</string>
+    <string name="lithium_import_missing">Books in the backup that are not in this library: %1$d. Add the same EPUB files, then import again.</string>
+</resources>
