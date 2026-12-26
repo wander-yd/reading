@@ -225,7 +225,7 @@ index 9b96c53..a3526d6 100644
              }
          }
 diff --git a/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPositionPersistenceTest.kt b/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPositionPersistenceTest.kt
-index c00bf8e..f1079b5 100644
+index c00bf8e..73fc660 100644
 --- a/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPositionPersistenceTest.kt
 +++ b/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPositionPersistenceTest.kt
 @@ -10,6 +10,7 @@ import com.chmouel.liseur.R
@@ -306,10 +306,10 @@ index c00bf8e..f1079b5 100644
 +
 +            // Read later elsewhere while it is closed: it opens there, with the way back.
 +            Thread.sleep(5)
-+            readElsewhere("one.xhtml", 0.9)
++            readElsewhere("one.xhtml", 0.1)
 +            withTimeout(15_000) { while (dao.openBooks.unlessOpen(newUrl) { true } != true) delay(10) }
 +            val continued = newBook()
-+            assertEquals(0.9, continued.ready().initialLocator!!.locations.progression!!, 0.000001)
++            assertEquals(0.1, continued.ready().initialLocator!!.locations.progression!!, 0.000001)
 +            assertEquals(0.5, continued.jumpBack.value!!.locator.locations.progression!!, 0.000001)
 +            models.clear()
 +
