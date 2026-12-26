@@ -366,7 +366,8 @@ while adb("shell", f"test -f {left} && echo yes || true").strip() != "yes":
 time.sleep(2)
 lua = adb("exec-out", "cat", left)
 print("left for KOReader:", lua)
-fields = dict(re.findall(r'\["(\w+)"\] = "(.*)",', lua))
+# The mark's own fields are the deepest; the file has a datetime too, left empty.
+fields = dict(re.findall(r'^ {12}\["(\w+)"\] = "(.*)",', lua, re.M))
 node, start = re.fullmatch(r"(.+)\.(\d+)", fields["pos0"]).groups()
 last_node, end = re.fullmatch(r"(.+)\.(\d+)", fields["pos1"]).groups()
 known = dict(line.split("\t", 1) for line in (FIXTURES.parent / "koreader/mobi6.nodes").read_text("utf-8").splitlines())
