@@ -4,6 +4,7 @@ backup, leaving a screenshot of every step.
 
 usage: smoke_test.py APK OUTPUT_DIR
 """
+import atexit
 import hashlib
 import io
 import json
@@ -72,7 +73,21 @@ def check_crash():
         raise SystemExit("the app crashed:\n" + log)
 
 
+def report_exits():
+    """Prints why Android ended the app, each time it did, whether or not the test passed."""
+    try:
+        print(adb("shell", "dumpsys", "activity", "exit-info", PACKAGE)[:12000])
+        log = adb("logcat", "-d", "-v", "time")
+        told = [line for line in log.splitlines()
+                if PACKAGE in line and re.search(r"ActivityManager|FATAL|Killing|died|force stop", line, re.I)]
+        print("\n".join(told[-60:]))
+        print(adb("logcat", "-d", "-b", "crash")[-6000:])
+    except (subprocess.SubprocessError, OSError) as error:
+        print("could not ask why the app ended:", error)
+
+
 apk, out = sys.argv[1], Path(sys.argv[2])
+atexit.register(report_exits)
 out.mkdir(parents=True, exist_ok=True)
 width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
 
