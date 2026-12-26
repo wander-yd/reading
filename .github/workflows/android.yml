@@ -83,7 +83,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      IMAGE: system-images;android-34;google_apis;x86_64
+      # Without Google apps: Play services restarts itself after the first start,
+      # and Android then ends every app that took a font from it.
+      IMAGE: system-images;android-34;default;x86_64
       # avdmanager and the emulator otherwise look for the AVD in different folders.
       ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
