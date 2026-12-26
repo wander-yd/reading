@@ -54,20 +54,27 @@ and is rewritten when a book is left or the app starts, if something changed.
 Hidden books are not in it. A MOBI added by hand has no MD5, because its
 original is not kept.
 
-Highlights and notes made in KOReader come over from the watched folders
-(`data/koreader/`). Beside `Book.mobi` KOReader keeps
+Highlights and notes go both ways between the app and KOReader through the
+watched folders (`data/koreader/`). Beside `Book.mobi` KOReader keeps
 `Book.sdr/metadata.mobi.lua`, which is read as data, never run and never
 written. A mark there names a text node and an offset in it. `CreDom.kt` works
 out those names the way KOReader's engine (crengine) does, from the MOBI or the
-EPUB itself; `MarkPlacer.kt` then finds the same words in the book as the app
-shows it. A mark whose words are not at its place, and are not in the book
-exactly once, is left out and listed in Settings > Library > Highlights from
-KOReader. A mark is added once: deleted here it stays deleted, deleted in
-KOReader it stays here, and a change in KOReader is followed unless the mark was
-changed here too. The `.nodes` files in `src/test/resources/koreader/` are the
-output of crengine `b32a88ff`, the one in KOReader v2026.07, for the random text
-beside them. An engine that numbers nodes differently would make marks go
-missing, not go to a wrong place.
+EPUB itself; `MarkPlacer.kt` finds the same words in the book as the app shows
+it, and the other way round. A mark whose words are not at its place, and are
+not in the book exactly once, is left out and listed in Settings > Library.
+
+Marks made in the app go into `Book.sdr/Book.mobi.annotations.lua`, which
+KOReader merges and deletes when it opens the book. The app writes it only where
+KOReader has a metadata file, and not over an export of KOReader, which has the
+same name ("Export annotations on book closing" should stay off). A mark goes
+over once: deleted on one side it stays on the other. A changed note or colour
+follows, unless both sides changed it.
+
+The `.nodes` files in `src/test/resources/koreader/` are the output of crengine
+`b32a88ff`, the one in KOReader v2026.07, for the random text beside them and for
+`mobi6.mobi`. An engine that numbers nodes differently would make marks from it
+go missing, so nothing is sent to a KOReader with another `cre_dom_version` than
+the one `CreDom.kt` was compared with. Compare again before raising it.
 
 The `Android reader` workflow builds the APK, runs Liseur's unit tests, and
 opens a book on an emulator and sends its progress to a stand-in server. The APK

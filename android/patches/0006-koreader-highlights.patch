@@ -1,5 +1,5 @@
 diff --git a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
-index 5637b86f..a8d13a26 100644
+index 5637b86f..bd6398f5 100644
 --- a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
 +++ b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
 @@ -1,6 +1,7 @@
@@ -10,7 +10,7 @@ index 5637b86f..a8d13a26 100644
  import android.util.Log
  import androidx.room.Room
  import androidx.room.withTransaction
-@@ -24,10 +25,12 @@ import com.chmouel.liseur.data.calibre.BulkDownloadStore
+@@ -24,10 +25,13 @@ import com.chmouel.liseur.data.calibre.BulkDownloadStore
  import com.chmouel.liseur.data.calibre.CalibreCatalogClient
  import com.chmouel.liseur.data.calibre.CalibreFileSource
  import com.chmouel.liseur.data.calibre.KoboSyncRepository
@@ -20,10 +20,19 @@ index 5637b86f..a8d13a26 100644
  import com.chmouel.liseur.data.komga.KomgaFileSource
  import com.chmouel.liseur.data.komga.KomgaSyncRepository
 +import com.chmouel.liseur.data.koreader.KoreaderHighlights
++import com.chmouel.liseur.data.koreader.writeKoreaderImport
  import com.chmouel.liseur.data.kosync.KosyncAccountRepository
  import com.chmouel.liseur.data.kosync.KosyncPositionSync
  import com.chmouel.liseur.data.kosync.KosyncProgressPointer
-@@ -145,6 +148,7 @@ import kotlinx.coroutines.flow.map
+@@ -104,6 +108,7 @@ import com.chmouel.liseur.sync.LiveSyncConnector
+ import com.chmouel.liseur.sync.NearoReadingWorker
+ import com.chmouel.liseur.sync.PositionSyncCoordinator
+ import com.chmouel.liseur.sync.PositionSyncWorker
++import com.chmouel.liseur.sync.KoreaderHighlightsWorker
+ import com.chmouel.liseur.sync.ProgressFileWorker
+ import com.chmouel.liseur.sync.ReadingPositionPublisher
+ import com.chmouel.liseur.sync.SyncScope
+@@ -145,6 +150,7 @@ import kotlinx.coroutines.flow.map
  import kotlinx.coroutines.flow.onStart
  import kotlinx.coroutines.launch
  import kotlinx.coroutines.withContext
@@ -31,7 +40,16 @@ index 5637b86f..a8d13a26 100644
  import org.readium.r2.shared.util.AbsoluteUrl
  import org.readium.r2.shared.util.getOrElse
  import org.readium.r2.shared.util.http.DefaultHttpClient
-@@ -554,6 +558,7 @@ class AppContainer(
+@@ -540,7 +546,7 @@ class AppContainer(
+         )
+     }
+ 
+-    val libraryRepository =
++    val libraryRepository: LocalLibraryRepository =
+         LocalLibraryRepository(
+             context = context.applicationContext,
+             assetRetriever = assetRetriever,
+@@ -554,6 +560,7 @@ class AppContainer(
                  if (mobileDownloadPrompt.forRequest() == DownloadNetwork.ONCE) transfer()
                  else appContext.onPreferredNetwork(transfer)
              },
@@ -39,7 +57,7 @@ index 5637b86f..a8d13a26 100644
          )
  
      /** Highlights and notes written to a file, and read back on another device. */
-@@ -645,6 +650,30 @@ class AppContainer(
+@@ -645,6 +652,31 @@ class AppContainer(
          )
      }
  
@@ -54,14 +72,15 @@ index 5637b86f..a8d13a26 100644
 +                }
 +            }
 +
-+    /** Brings highlights over from the files KOReader leaves in the watched folders. */
-+    val koreaderHighlights by lazy {
++    /** Keeps highlights here and in KOReader alike, through the watched folders. */
++    val koreaderHighlights: KoreaderHighlights by lazy {
 +        KoreaderHighlights(
 +            stateFile = File(appContext.noBackupFilesDir, "koreader-highlights.json"),
 +            workDir = appContext.cacheDir,
 +            annotationDao = database.annotationDao(),
 +            book = database.bookDao()::getByUrl,
 +            read = { appContext.contentResolver.openInputStream(Uri.parse(it)) },
++            write = { file, content -> writeKoreaderImport(appContext, file, content) },
 +            original = libraryRepository::original,
 +            open = ::openQuietly,
 +        )
@@ -70,7 +89,7 @@ index 5637b86f..a8d13a26 100644
      /** Brings reading places over from a Lithium backup. */
      val lithiumImport by lazy {
          LithiumImport(
-@@ -652,16 +681,7 @@ class AppContainer(
+@@ -652,16 +684,7 @@ class AppContainer(
              bookDao = database.bookDao(),
              progressDao = database.readingProgressDao(),
              finishedState = finishedState,
@@ -88,19 +107,28 @@ index 5637b86f..a8d13a26 100644
              inTransaction = { work -> database.withTransaction { work() } },
              onMoved = { ProgressFileWorker.enqueue(appContext) },
          )
+@@ -1385,6 +1408,7 @@ class AppContainer(
+                 PositionSyncWorker.pushBook(context.applicationContext, it)
+                 if (nearoKey.configured.value) NearoReadingWorker.enqueue(context.applicationContext)
+                 ProgressFileWorker.enqueue(context.applicationContext)
++                KoreaderHighlightsWorker.enqueue(context.applicationContext)
+                 readingTracker.bookChanged(it)
+             },
+             onError = { message, error -> Log.e("reading-position", message, error) },
 diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
-index 381e6ba1..09c785c1 100644
+index 381e6ba1..d4b367f9 100644
 --- a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
 +++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
-@@ -8,6 +8,7 @@ import android.net.Uri
+@@ -8,6 +8,8 @@ import android.net.Uri
  import com.chmouel.liseur.data.remote.BOOK_HEADER_BYTES
  import com.chmouel.liseur.data.remote.isHtmlBookResponse
  import com.chmouel.liseur.data.mobi.MobiException
++import com.chmouel.liseur.data.koreader.FolderFile
 +import com.chmouel.liseur.data.koreader.KoreaderFile
  import com.chmouel.liseur.data.mobi.MobiToEpub
  import java.io.IOException
  import java.io.InputStream
-@@ -100,6 +101,8 @@ class LocalLibraryRepository(
+@@ -100,6 +102,8 @@ class LocalLibraryRepository(
      private val fingerprints: BookFingerprintStore,
      scope: CoroutineScope? = null,
      private val onAudiobookNetwork: suspend (suspend () -> DownloadOutcome) -> DownloadOutcome? = { null },
@@ -109,26 +137,39 @@ index 381e6ba1..09c785c1 100644
  ) {
      // A sample comes from an https address; a redirect to plain http is refused, not followed.
      private val sampleDownloader by lazy {
-@@ -1080,6 +1083,18 @@ class LocalLibraryRepository(
+@@ -1080,8 +1084,31 @@ class LocalLibraryRepository(
              shelve(treeUri, scanned.files, prune = scanned.complete)
          }
          conversionLock.withLock { shelveMobis(treeUri, scanned) }
 +        if (scanned.sidecars.isNotEmpty() && isWatched(treeUri)) onKoreaderFiles(koreaderFiles(scanned.sidecars))
-+    }
-+
+     }
+ 
 +    private suspend fun koreaderFiles(sidecars: List<ScannedSidecar>): List<KoreaderFile> {
 +        val shelf = bookDao.allOnce().groupBy { documentIdentity(it.documentUrl) }
-+        return sidecars.mapNotNull { (of, file) ->
-+            val document = documentIdentity(of.toString()) ?: return@mapNotNull null
++        return sidecars.mapNotNull { sidecar ->
++            val document = documentIdentity(sidecar.of.toString()) ?: return@mapNotNull null
 +            val bookUrl = watchedMobis[document]?.bookUrl
 +                ?: shelf[document]?.let { books -> books.firstOrNull { !it.hidden } ?: books.first() }?.url
 +                ?: return@mapNotNull null
-+            KoreaderFile(bookUrl, file.uri.toString(), file.modifiedAt, file.sizeBytes)
++            KoreaderFile(
++                bookUrl = bookUrl,
++                metadata = sidecar.metadata.asFolderFile(),
++                folder = sidecar.folder.toString(),
++                import = sidecar.import?.asFolderFile(),
++                importName = importNameOf(sidecar.name),
++            )
 +        }
-     }
- 
++    }
++
++    private fun ScannedBook.asFolderFile() = FolderFile(uri.toString(), modifiedAt, sizeBytes)
++
++    /** The file KOReader takes marks for the book called [name] over from. */
++    private fun importNameOf(name: String) = "$name.annotations.lua"
++
      private suspend fun isWatched(treeUri: Uri): Boolean = folderDao.getAll().any { it.url == treeUri.toString() }
-@@ -1393,7 +1408,15 @@ class LocalLibraryRepository(
+ 
+     /**
+@@ -1393,7 +1420,21 @@ class LocalLibraryRepository(
       * queried. The files are still the files; only the *absence* of a
       * file becomes unsafe to act on.
       */
@@ -140,12 +181,18 @@ index 381e6ba1..09c785c1 100644
 +        val complete: Boolean,
 +    )
 +
-+    /** KOReader's metadata [file] for the book at [of]. */
-+    private data class ScannedSidecar(val of: Uri, val file: ScannedBook)
++    /** What KOReader keeps in [folder] for the book at [of], a file called [name]. */
++    private class ScannedSidecar(
++        val of: Uri,
++        val name: String,
++        val folder: Uri,
++        val metadata: ScannedBook,
++        val import: ScannedBook?,
++    )
  
      /**
       * Walks a folder with one query per directory, or null when the
-@@ -1427,9 +1450,11 @@ class LocalLibraryRepository(
+@@ -1427,9 +1468,11 @@ class LocalLibraryRepository(
          )
          val found = mutableListOf<ScannedBook>()
          val mobis = mutableListOf<ScannedBook>()
@@ -153,21 +200,22 @@ index 381e6ba1..09c785c1 100644
          var complete = true
  
 -        fun walk(documentId: String) {
-+        /** [described] is the books that a KOReader folder is for, by the name their metadata file has in it. */
++        /** [described] is the books that a KOReader folder is for, by name. */
 +        fun walk(documentId: String, described: Map<String, Uri> = emptyMap()) {
              val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
              val cursor = runCatching {
                  context.contentResolver.query(children, projection, null, null, null)
-@@ -1444,6 +1469,8 @@ class LocalLibraryRepository(
+@@ -1444,6 +1487,9 @@ class LocalLibraryRepository(
                  complete = false
                  return
              }
 +            val directories = mutableListOf<Pair<String, String>>()
 +            val books = mutableMapOf<String, Uri>()
++            val scripts = mutableMapOf<String, ScannedBook>()
              cursor.use {
                  // A provider that is still fetching hands back what it
                  // has so far and says so in the cursor's extras, and one
-@@ -1477,27 +1504,38 @@ class LocalLibraryRepository(
+@@ -1477,27 +1523,38 @@ class LocalLibraryRepository(
                      val name = if (nameCol >= 0) it.getString(nameCol).orEmpty() else ""
                      val mime = if (mimeCol >= 0) it.getString(mimeCol) else null
                      val isMobi = mime in MOBI_MIME_TYPES || name.substringAfterLast('.').lowercase(Locale.ROOT) in MOBI_EXTENSIONS
@@ -199,26 +247,26 @@ index 381e6ba1..09c785c1 100644
 +                            (if (isMobi) mobis else found) += file
 +                            books[name] = file.uri
                          }
-+                        name in described -> sidecars += ScannedSidecar(described.getValue(name), scanned())
++                        described.isNotEmpty() && name.endsWith(".lua") -> scripts[name] = scanned()
                      }
                  }
              }
-+            for ((id, name) in directories) {
-+                val title = name.removeSuffix(".sdr")
-+                walk(
-+                    id,
-+                    if (title == name) {
-+                        emptyMap()
-+                    } else {
-+                        books.filterKeys { it.substringBeforeLast('.') == title }
-+                            .mapKeys { (book, _) -> "metadata.${book.substringAfterLast('.')}.lua" }
-+                    },
++            for ((name, book) in described) {
++                sidecars += ScannedSidecar(
++                    of = book,
++                    name = name,
++                    folder = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId),
++                    metadata = scripts["metadata.${name.substringAfterLast('.')}.lua"] ?: continue,
++                    import = scripts[importNameOf(name)],
 +                )
++            }
++            for ((id, name) in directories) {
++                walk(id, books.filterKeys { "${it.substringBeforeLast('.')}.sdr" == name })
 +            }
          }
  
          val rootId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }
-@@ -1508,7 +1546,7 @@ class LocalLibraryRepository(
+@@ -1508,7 +1565,7 @@ class LocalLibraryRepository(
          // Nothing came back and something refused: the folder did not
          // open, which is not the same as it being empty.
          if (!complete && found.isEmpty() && mobis.isEmpty()) return null

@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="koreader_highlights">Kindle（KOReader）的劃線</string>
-    <string name="koreader_highlights_none">還沒有。監看的資料夾裡有劃線時會自動出現</string>
-    <string name="koreader_highlights_brought">已帶過來 %1$d 條</string>
-    <string name="koreader_highlights_brought_skipped">已帶過來 %1$d 條，%2$d 條在書裡找不到</string>
-    <string name="koreader_highlights_how">在 KOReader（例如 Kindle）劃的線和筆記，會從監看資料夾裡每本書旁邊的 .sdr 資料夾讀出來，書庫重新整理時自動更新。那些檔案不會被更動。在一邊刪掉的劃線，另一邊會留著。</string>
-    <string name="koreader_highlights_book">%1$s：%2$d 條</string>
-    <string name="koreader_highlights_skipped">在書裡找不到，所以沒有帶過來：%1$d 條</string>
+    <string name="koreader_highlights">和 Kindle（KOReader）同步劃線</string>
+    <string name="koreader_highlights_none">還沒有。監看資料夾裡的書有劃線時會自動同步</string>
+    <string name="koreader_highlights_counts">Kindle 帶來 %1$d 條，已送到 Kindle %2$d 條，等 Kindle 收 %3$d 條</string>
+    <string name="koreader_highlights_counts_skipped">Kindle 帶來 %1$d 條，已送到 Kindle %2$d 條，等 Kindle 收 %3$d 條，對不上 %4$d 條</string>
+    <string name="koreader_highlights_how">監看資料夾裡的書，劃線和筆記會在這裡和 KOReader（例如 Kindle）之間雙向同步。書要先在 Kindle 上打開過一次；手機劃的線，Kindle 下次打開那本書時才會收進去。在一邊刪掉的劃線，另一邊會留著。</string>
+    <string name="koreader_highlights_skipped">在另一邊的書裡對不上位置，所以沒有同步：%1$d 條</string>
 </resources>

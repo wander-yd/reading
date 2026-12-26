@@ -17,6 +17,7 @@ internal class CreText(val pointer: String, val text: String)
  * the one thing it does not see: that only matters for blank text nodes.
  */
 internal object CreDom {
+    const val VERSION = 20240114
 
     /** The nodes of a MOBI, whose [markup] is one long HTML text. */
     fun ofMobi(markup: String): List<CreText> {

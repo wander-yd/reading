@@ -288,7 +288,7 @@ sidecar = "-- one.sdr/metadata.mobi.lua\nreturn {\n    [\"annotations\"] = {\n" 
     + f'            ["page"] = "{node}.{start}",\n            ["pos0"] = "{node}.{start}",\n'
     f'            ["pos1"] = "{node}.{end}",\n            ["text"] = "{text}",\n        }},\n'
     for n, (node, start, end, text, note) in enumerate(KOREADER_MARKS, 1)
-) + "    },\n    [\"doc_pages\"] = 40,\n}\n"
+) + "    },\n    [\"cre_dom_version\"] = 20240114,\n}\n"
 (out / "metadata.mobi.lua").write_text(sidecar, "utf-8")
 adb("shell", "mkdir", "-p", f"{FOLDER}/one.sdr")
 adb("push", str(out / "metadata.mobi.lua"), f"{FOLDER}/one.sdr/metadata.mobi.lua")
@@ -298,18 +298,18 @@ launch("com.chmouel.liseur.action.LIBRARY")
 tap_text("設定")
 time.sleep(3)
 for _ in range(6):
-    if shelved("Kindle（KOReader）的劃線"):
+    if shelved("和 Kindle（KOReader）同步劃線"):
         break
     swipe_up()
     time.sleep(2)
 deadline = time.time() + 60
-while not shelved("已帶過來 2 條，1 條在書裡找不到"):
+while not shelved("Kindle 帶來 2 條，已送到 Kindle 0 條，等 Kindle 收 0 條，對不上 1 條"):
     if time.time() > deadline:
         shot("failed")
         check_crash()
         raise SystemExit(f"the marks from KOReader did not arrive: {[n.get('text') for n in nodes() if n.get('text')]}")
     time.sleep(3)
-tap_text("Kindle（KOReader）的劃線")
+tap_text("和 Kindle（KOReader）同步劃線")
 time.sleep(2)
 shot("17-koreader-marks")
 if not shelved("這句不在書裡"):
@@ -342,8 +342,33 @@ for page in range(3):
 print("highlighted pixels by page:", marked)
 if max(marked) < 5000:
     raise SystemExit("the marks from KOReader are not drawn on the page")
+# A mark made here is left for KOReader, under the name KOReader has for its place.
+x, y = str(width // 2), str(height * 45 // 100)
+adb("shell", "input", "swipe", x, y, x, y, "1200")
+time.sleep(3)
+shot("17-koreader-selected")
+tap_text("標註", "用黃色標註")
+time.sleep(3)
+shot("17-koreader-marked")
 adb("shell", "input", "keyevent", "KEYCODE_BACK")
 wait_for(before + 1, "the progress in the marked book")
+left = f"{FOLDER}/one.sdr/one.mobi.annotations.lua"
+deadline = time.time() + 60
+while adb("shell", f"test -f {left} && echo yes || true").strip() != "yes":
+    if time.time() > deadline:
+        raise SystemExit("the mark is not left for KOReader; the folder has " + adb("shell", "ls", "-la", f"{FOLDER}/one.sdr"))
+    time.sleep(3)
+time.sleep(2)
+lua = adb("exec-out", "cat", left)
+print("left for KOReader:", lua)
+fields = dict(re.findall(r'\["(\w+)"\] = "(.*)",', lua))
+node, start = re.fullmatch(r"(.+)\.(\d+)", fields["pos0"]).groups()
+last_node, end = re.fullmatch(r"(.+)\.(\d+)", fields["pos1"]).groups()
+known = dict(line.split("\t", 1) for line in (FIXTURES.parent / "koreader/mobi6.nodes").read_text("utf-8").splitlines())
+if fields["page"] != fields["pos0"] or fields["datetime"] == "" or node != last_node:
+    raise SystemExit("the mark for KOReader looks wrong")
+if not fields["text"] or known[node][int(start):int(end)] != fields["text"]:
+    raise SystemExit(f"KOReader would mark {known[node][int(start):int(end)]!r}")
 
 # A MOBI opened from another app is converted, read, and sent like any book.
 step = 18

@@ -44,6 +44,20 @@ class MarkPlacerTest {
         assertNull(placed("/a/p[1]/text()", null, "やうやう"))
     }
 
+    @Test
+    fun `a passage here gets the names KOReader has for its ends`() {
+        val placer = MarkPlacer(nodes, parts)
+
+        assertEquals(PointedMark("/a/p[2]/text().10", "/a/p[2]/text().12"), placer.point(0, "𠮷野", "あかりて", "の雲", 0.9))
+        assertEquals(
+            PointedMark("/a/p[1]/text().7", "/a/p[1]/text().13"),
+            placer.point(0, " やうやう 白く ", "春はあけぼの。", "なりゆく", null),
+        )
+        assertEquals(PointedMark("/a/p[3]/text().13", "/a/p[3]/text().19"), placer.point(2, "やうやう白く", "さらなり。", "", 0.5))
+        assertNull(placer.point(2, "山ぎは", "", "", 0.5))
+        assertNull(placer.point(0, " ", "", "", 0.5))
+    }
+
     private fun placed(pos0: String, pos1: String?, text: String) =
         shown(MarkPlacer(nodes, parts).place(mark(pos0, pos1, text)))
 

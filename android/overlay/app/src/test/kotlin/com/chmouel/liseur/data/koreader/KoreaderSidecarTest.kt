@@ -13,7 +13,7 @@ class KoreaderSidecarTest {
     fun `highlights and notes are read in their order, and marked pages are not`() {
         val file = requireNotNull(javaClass.getResourceAsStream("/koreader/metadata.mobi.lua")).use { it.readBytes() }
 
-        val marks = KoreaderSidecar.marks(file)
+        val marks = KoreaderSidecar.read(file).marks
 
         assertEquals(
             listOf(
@@ -28,8 +28,9 @@ class KoreaderSidecarTest {
                     pos0 = "/html/body/body/p[20]/text().0", pos1 = "/html/body/body/p[21]/text().3",
                 ),
             ),
-            marks,
+            marks.map { it.copy(item = emptyMap<Any, Any>()) },
         )
+        assertEquals("2026-12-26 10:06:00", marks.first().item["datetime_updated"])
         assertEquals(
             Instant.parse("2026-12-26T02:05:09Z").toEpochMilli(),
             marks.first().createdAt(ZoneId.of("Asia/Kuala_Lumpur")),
@@ -38,9 +39,26 @@ class KoreaderSidecarTest {
     }
 
     @Test
+    fun `an import file is read back as it was written`() {
+        val item = mapOf("note" to "一\n\"二\"\\\t\u0001三", "pageno" to 12.0, "ratio" to 0.25, "text_edited" to true)
+
+        val file = KoreaderSidecar.importFile(listOf(item, mapOf("text" to "四")))
+
+        assertTrue(KoreaderSidecar.isOurs(file))
+        val read = LuaData.read(file)
+        assertEquals(mapOf(1L to item, 2L to mapOf("text" to "四")), read["annotations"])
+        assertEquals("", read["datetime"])
+        assertEquals("2026-12-26 10:05:09", KoreaderMark.datetime(1_798_250_709_000, ZoneId.of("Asia/Kuala_Lumpur")))
+        assertTrue(!KoreaderSidecar.isOurs("return {}".toByteArray()))
+        assertTrue(!KoreaderSidecar.isOurs("return {".toByteArray()))
+    }
+
+    @Test
     fun `a file without marks has none`() {
-        assertTrue(KoreaderSidecar.marks("return {}".toByteArray()).isEmpty())
-        assertTrue(KoreaderSidecar.marks("return { [\"annotations\"] = {}, }".toByteArray()).isEmpty())
+        assertTrue(KoreaderSidecar.read("return {}".toByteArray()).marks.isEmpty())
+        val opened = KoreaderSidecar.read("return { [\"annotations\"] = {}, [\"cre_dom_version\"] = 20240114, }".toByteArray())
+        assertTrue(opened.marks.isEmpty())
+        assertEquals(CreDom.VERSION, opened.domVersion)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.chmouel.liseur.data.koreader
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -11,6 +12,17 @@ import org.junit.Test
 class CreDomTest {
     @Test
     fun `a MOBI has the text nodes KOReader finds`() = check("mobi", CreDom.ofMobi(resource("mobi.html")))
+
+    @Test
+    fun `a MOBI file is read as KOReader reads it`() {
+        val file = File.createTempFile("mobi6", ".mobi")
+        try {
+            requireNotNull(javaClass.getResourceAsStream("/mobi/mobi6.mobi")).use { from -> file.outputStream().use(from::copyTo) }
+            check("mobi6", KoreaderBook.nodes(file))
+        } finally {
+            file.delete()
+        }
+    }
 
     @Test
     fun `an EPUB chapter has the text nodes KOReader finds`() =

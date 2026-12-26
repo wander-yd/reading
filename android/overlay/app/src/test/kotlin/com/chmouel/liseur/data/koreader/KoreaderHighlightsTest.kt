@@ -21,7 +21,10 @@ import com.chmouel.liseur.reader.annotations.locator
 import java.io.File
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.UUID
+import java.util.zip.ZipFile
 import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -53,6 +56,7 @@ class KoreaderHighlightsTest {
     private lateinit var highlights: KoreaderHighlights
     private lateinit var library: LocalLibraryRepository
     private val files = mutableMapOf<String, Pair<File, Long>>()
+    private var writes = 0
 
     private data class Mark(
         val node: Int,
@@ -85,12 +89,19 @@ class KoreaderHighlightsTest {
             annotationDao = db.annotationDao(),
             book = db.bookDao()::getByUrl,
             read = { context.contentResolver.openInputStream(Uri.parse(it)) },
+            write = { file, content ->
+                val id = "${DocumentsContract.getDocumentId(Uri.parse(file.folder))}/${file.importName}"
+                assertEquals(file.import?.uri?.let { DocumentsContract.getDocumentId(Uri.parse(it)) }, id.takeIf { it in files })
+                writes++
+                if (content == null) delete(id) else put(id, file(content.decodeToString()), time = 100L + writes)
+            },
             original = { library.original(it) },
             open = { book ->
                 assets.retrieve(AbsoluteUrl(book.openableUri()!!)!!).getOrNull()
                     ?.let { opener.open(it, allowUserInteraction = false).getOrNull() }
             },
             zone = { ZoneOffset.ofHours(8) },
+            now = { Instant.parse("2026-12-26T04:00:00Z").toEpochMilli() + writes * 1000 },
         )
         library = LocalLibraryRepository(
             context = context,
@@ -147,6 +158,8 @@ class KoreaderHighlightsTest {
         start()
         scan()
         assertEquals(listOf(first, second), marks())
+        // KOReader has them, so nothing is left for it.
+        assertEquals(0, writes)
         highlights.load()
         assertEquals(listOf(2), highlights.report.value.map { it.brought })
     }
@@ -242,6 +255,156 @@ class KoreaderHighlightsTest {
         assertNotNull(highlights.report.value.singleOrNull())
     }
 
+    @Test
+    fun `a mark made here waits in the import file until KOReader has it`() = runTest {
+        val mobi = fixture("mobi6.mobi")
+        put("b/a.mobi", mobi)
+        put("b/a.sdr/metadata.mobi.lua", sidecar(mobi))
+        scan()
+        val nodes = KoreaderBook.nodes(mobi)
+        val made = mark(nodes[30].text.substring(3, 30), note = "手機\n\"筆記\"")
+
+        scan()
+
+        val left = LuaData.read(files.getValue(IMPORT).first.readBytes())
+        assertEquals("", left["datetime"])
+        assertEquals(null, left["paging"])
+        val item = (left["annotations"] as Map<*, *>)[1L] as Map<*, *>
+        assertEquals("${nodes[30].pointer}.3", item["pos0"])
+        assertEquals("${nodes[30].pointer}.3", item["page"])
+        assertEquals("${nodes[30].pointer}.30", item["pos1"])
+        assertEquals(nodes[30].text.substring(3, 30), item["text"])
+        assertEquals("手機\n\"筆記\"", item["note"])
+        assertEquals("2026-12-26 11:00:00", item["datetime"])
+        assertEquals("gray", item["color"])
+        assertEquals("lighten", item["drawer"])
+        assertEquals(1, highlights.report.value.single().waiting)
+        scan()
+        scan()
+        assertEquals(1, writes)
+
+        // KOReader opens the book: it takes the file, and saves the mark with its own.
+        delete(IMPORT)
+        put("b/a.sdr/metadata.mobi.lua", file(LuaData.write(mapOf("annotations" to mapOf(1L to item))).decodeToString()), time = 2)
+        scan()
+
+        assertEquals(listOf(made.id), marks().map { it.id })
+        assertTrue(IMPORT !in files)
+        assertEquals(listOf(0, 1, 0), highlights.report.value.single().let { listOf(it.brought, it.sent, it.waiting) })
+
+        // Deleted there, it is not sent again.
+        put("b/a.sdr/metadata.mobi.lua", sidecar(mobi), time = 3)
+        scan()
+        assertEquals(listOf(made.id), marks().map { it.id })
+        assertTrue(IMPORT !in files)
+    }
+
+    @Test
+    fun `a note written here on a mark of KOReader goes back with all else it had`() = runTest {
+        val mobi = fixture("mobi6.mobi")
+        put("b/a.mobi", mobi)
+        put("b/a.sdr/metadata.mobi.lua", sidecar(mobi, Mark(4, 6, 20, color = "olive")))
+        scan()
+        db.annotationDao().update(marks().single().id) { it.copy(note = "想法", kind = AnnotationKind.NOTE.name) }
+
+        scan()
+
+        val item = (LuaData.read(files.getValue(IMPORT).first.readBytes())["annotations"] as Map<*, *>)[1L] as Map<*, *>
+        assertEquals("想法", item["note"])
+        assertEquals("olive", item["color"])
+        assertEquals("2026-12-26 10:00:04", item["datetime"])
+        assertEquals("2026-12-26 12:00:00", item["datetime_updated"])
+        scan()
+        assertEquals(1, writes)
+
+        delete(IMPORT)
+        put("b/a.sdr/metadata.mobi.lua", file(LuaData.write(mapOf("annotations" to mapOf(1L to item))).decodeToString()), time = 2)
+        scan()
+        assertTrue(IMPORT !in files)
+        assertEquals("想法", marks().single().note)
+        assertEquals(1, writes)
+    }
+
+    @Test
+    fun `a mark made on both sides is one mark, and a deleted one is taken back`() = runTest {
+        val mobi = fixture("mobi6.mobi")
+        put("b/a.mobi", mobi)
+        put("b/a.sdr/metadata.mobi.lua", sidecar(mobi))
+        scan()
+        val text = KoreaderBook.nodes(mobi)[30].text
+        val both = mark(text.substring(3, 30))
+        val here = mark(text.substring(40, 50))
+        scan()
+        assertEquals(2, highlights.report.value.single().waiting)
+
+        put("b/a.sdr/metadata.mobi.lua", sidecar(mobi, Mark(30, 3, 30, note = "Kindle")), time = 2)
+        db.annotationDao().deleteById(here.id)
+        scan()
+
+        assertEquals(listOf(both.id to "Kindle"), marks().map { it.id to it.note })
+        assertTrue(IMPORT !in files)
+    }
+
+    @Test
+    fun `nothing is sent to a KOReader that numbers the parts of a book differently`() = runTest {
+        val mobi = fixture("mobi6.mobi")
+        put("b/a.mobi", mobi)
+        put("b/a.sdr/metadata.mobi.lua", sidecar(mobi, domVersion = 20200824))
+        scan()
+        val text = KoreaderBook.nodes(mobi)[30].text.substring(3, 30)
+        mark(text)
+
+        scan()
+
+        assertEquals(0, writes)
+        assertEquals(listOf(text), highlights.report.value.single().skipped)
+    }
+
+    @Test
+    fun `the export of another KOReader is left alone`() = runTest {
+        val mobi = fixture("mobi6.mobi")
+        put("b/a.mobi", mobi)
+        put("b/a.sdr/metadata.mobi.lua", sidecar(mobi))
+        put(IMPORT, file("return {\n[\"device_id\"] = \"ABC\",\n}\n"))
+        scan()
+        mark(KoreaderBook.nodes(mobi)[30].text.substring(3, 30))
+
+        scan()
+
+        assertEquals(0, writes)
+        assertEquals(1, highlights.report.value.single().waiting)
+    }
+
+    /** Marks [text], which the book has once, the way the reader does. */
+    private suspend fun mark(text: String, note: String? = null): BookAnnotation {
+        val book = db.bookDao().allOnce().single()
+        val epub = File(Uri.parse(book.openableUri()).path!!)
+        val (href, chapter) = ZipFile(epub).use { zip ->
+            zip.entries().asSequence().filter { it.name.endsWith(".xhtml") && "nav" !in it.name }
+                .map { it.name to KoreaderBook.shownText(zip.getInputStream(it).use { input -> input.readBytes().decodeToString() }) }
+                .first { text in it.second }
+        }
+        val at = chapter.indexOf(text)
+        val locator = JSONObject()
+            .put("href", href).put("type", "application/xhtml+xml")
+            .put("locations", JSONObject().put("progression", at.toDouble() / chapter.length))
+            .put(
+                "text",
+                JSONObject().put("before", chapter.substring(maxOf(0, at - 50), at)).put("highlight", text)
+                    .put("after", chapter.substring(at + text.length, minOf(chapter.length, at + text.length + 50))),
+            )
+        return BookAnnotation(
+            id = UUID.randomUUID().toString(),
+            bookId = book.url,
+            kind = (if (note == null) AnnotationKind.HIGHLIGHT else AnnotationKind.NOTE).name,
+            locatorJson = locator.toString(),
+            text = text,
+            note = note,
+            tint = HighlightTint.YELLOW.name,
+            createdAt = Instant.parse("2026-12-26T03:00:00Z").toEpochMilli(),
+        ).also { db.annotationDao().upsert(it) }
+    }
+
     private suspend fun scan() {
         db.libraryFolderDao().upsert(LibraryFolder(TREE, 1))
         library.rescanAll()
@@ -249,7 +412,7 @@ class KoreaderHighlightsTest {
 
     private suspend fun marks(): List<BookAnnotation> = db.annotationDao().all().sortedBy { it.createdAt }
 
-    private fun sidecar(book: File, vararg marks: Mark): File {
+    private fun sidecar(book: File, vararg marks: Mark, domVersion: Int = CreDom.VERSION): File {
         val nodes = KoreaderBook.nodes(book)
         val items = marks.withIndex().joinToString("") { (index, mark) ->
             val node = nodes[mark.node]
@@ -264,13 +427,22 @@ class KoreaderHighlightsTest {
             },
             """
         }
-        return file("-- a comment\nreturn {\n[\"annotations\"] = {$items},\n[\"doc_pages\"] = 40,\n}\n")
+        return file("-- a comment\nreturn {\n[\"annotations\"] = {$items},\n[\"cre_dom_version\"] = $domVersion,\n}\n")
     }
 
     private fun file(text: String): File = File.createTempFile("sidecar", ".lua", folder.root).apply { writeText(text) }
 
     private fun put(id: String, file: File, time: Long = 1) {
         files[id] = file to time
+        list()
+    }
+
+    private fun delete(id: String) {
+        files -= id
+        list()
+    }
+
+    private fun list() {
         val children = mutableMapOf<String, MutableMap<String, List<Any?>>>("b" to mutableMapOf())
         for ((path, at) in files) {
             var child = path
@@ -294,5 +466,6 @@ class KoreaderHighlightsTest {
     private companion object {
         const val AUTHORITY = "com.chmouel.liseur.test.documents"
         const val TREE = "content://$AUTHORITY/tree/b"
+        const val IMPORT = "b/a.sdr/a.mobi.annotations.lua"
     }
 }

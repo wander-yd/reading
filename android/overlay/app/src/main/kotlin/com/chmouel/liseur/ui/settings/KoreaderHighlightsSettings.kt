@@ -23,25 +23,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.chmouel.liseur.R
 import com.chmouel.liseur.container
+import com.chmouel.liseur.data.koreader.KoreaderBookReport
 
-/** The settings row that says what came over from KOReader, book by book when it is opened. */
+/** The settings row that says what went between KOReader and this app, book by book when it is opened. */
 @Composable
 internal fun KoreaderHighlightsEntry(modifier: Modifier = Modifier) {
     val highlights = LocalContext.current.container.koreaderHighlights
     LaunchedEffect(highlights) { highlights.load() }
     val books by highlights.report.collectAsStateWithLifecycle()
-    val brought = books.sumOf { it.brought }
-    val skipped = books.sumOf { it.skipped.size }
     var open by rememberSaveable { mutableStateOf(false) }
 
     BackupActionRow(
         icon = { Icon(Icons.Outlined.BorderColor, contentDescription = null) },
         title = stringResource(R.string.koreader_highlights),
-        subtitle = when {
-            books.isEmpty() -> stringResource(R.string.koreader_highlights_none)
-            skipped == 0 -> stringResource(R.string.koreader_highlights_brought, brought)
-            else -> stringResource(R.string.koreader_highlights_brought_skipped, brought, skipped)
-        },
+        subtitle = if (books.isEmpty()) stringResource(R.string.koreader_highlights_none) else counts(books),
         enabled = true,
         onClick = { open = true },
         modifier = modifier,
@@ -57,7 +52,7 @@ internal fun KoreaderHighlightsEntry(modifier: Modifier = Modifier) {
             ) {
                 Text(stringResource(R.string.koreader_highlights_how))
                 for (book in books) {
-                    Text(stringResource(R.string.koreader_highlights_book, book.title, book.brought))
+                    Text("${book.title}\n${counts(listOf(book))}")
                     if (book.skipped.isNotEmpty()) {
                         Text(stringResource(R.string.koreader_highlights_skipped, book.skipped.size))
                         Text(book.skipped.joinToString("\n") { "· $it" })
@@ -67,4 +62,17 @@ internal fun KoreaderHighlightsEntry(modifier: Modifier = Modifier) {
         },
         confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.dismiss)) } },
     )
+}
+
+@Composable
+private fun counts(books: List<KoreaderBookReport>): String {
+    val brought = books.sumOf { it.brought }
+    val sent = books.sumOf { it.sent }
+    val waiting = books.sumOf { it.waiting }
+    val skipped = books.sumOf { it.skipped.size }
+    return if (skipped == 0) {
+        stringResource(R.string.koreader_highlights_counts, brought, sent, waiting)
+    } else {
+        stringResource(R.string.koreader_highlights_counts_skipped, brought, sent, waiting, skipped)
+    }
 }

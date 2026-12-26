@@ -138,5 +138,45 @@ internal class LuaData private constructor(private val bytes: ByteArray) {
         private const val MAX_DEPTH = 100
 
         fun read(bytes: ByteArray): Map<Any, Any> = LuaData(bytes).file()
+
+        /** [table] as a file that [read] and KOReader read. Its values are of the kinds [read] gives, or whole numbers. */
+        fun write(table: Map<*, *>): ByteArray = buildString {
+            append("return ")
+            value(table, 0)
+            append("\n")
+        }.toByteArray()
+
+        private fun StringBuilder.value(value: Any?, depth: Int) {
+            when (value) {
+                is Map<*, *> -> {
+                    append("{\n")
+                    for ((key, item) in value) {
+                        append("    ".repeat(depth + 1)).append('[')
+                        value(key, depth)
+                        append("] = ")
+                        value(item, depth + 1)
+                        append(",\n")
+                    }
+                    append("    ".repeat(depth)).append('}')
+                }
+                is String -> string(value)
+                is Double -> if (value == value.toLong().toDouble()) append(value.toLong()) else append(value)
+                is Long, is Int, is Boolean -> append(value)
+                else -> throw IllegalArgumentException("Not plain data: $value")
+            }
+        }
+
+        private fun StringBuilder.string(text: String) {
+            append('"')
+            for (char in text) {
+                when {
+                    char == '"' || char == '\\' -> append('\\').append(char)
+                    char == '\n' -> append("\\n")
+                    char < ' ' || char == '\u007F' -> append('\\').append(char.code.toString().padStart(3, '0'))
+                    else -> append(char)
+                }
+            }
+            append('"')
+        }
     }
 }
