@@ -55,6 +55,24 @@ index bd6398f..e8b3385 100644
          )
      }
  
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderScreen.kt b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderScreen.kt
+index 0f8ad26..6ca9a04 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderScreen.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderScreen.kt
+@@ -4179,8 +4179,11 @@ internal fun ReaderScreen(
+     // While the way-back pill shows, Back takes it (#275). This must be
+     // registered before the overlays' handlers: the last one registered
+     // wins, so search, the contents, a footnote or an image still close
+-    // first.
+-    BackHandler(enabled = wayBack != null) { wayBack?.let(goBack) }
++    // first. A place another device had is no jump of the reader's: Back
++    // leaves the book then, and only the pill goes back, or a look at the
++    // book would put the old place over the later one on every device.
++    val backTarget = wayBack?.takeUnless { it.fromSync }
++    BackHandler(enabled = backTarget != null) { backTarget?.let(goBack) }
+     val returnToAsking: () -> Unit = {
+         companion?.let { lookups ->
+             navigatorNow?.let { nav ->
 diff --git a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderViewModel.kt b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderViewModel.kt
 index 9b96c53..a3526d6 100644
 --- a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderViewModel.kt
