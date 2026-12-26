@@ -224,17 +224,25 @@ class KoreaderHighlightsTest {
     }
 
     @Test
-    fun `a book taken off the shelf gets its marks again when it is back`() = runTest {
+    fun `a book that left with its folder has the same marks when it is back`() = runTest {
         val mobi = fixture("mobi6.mobi")
         put("b/a.mobi", mobi)
-        put("b/a.sdr/metadata.mobi.lua", sidecar(mobi, Mark(4, 6, 20)))
+        put("b/a.sdr/metadata.mobi.lua", sidecar(mobi, Mark(4, 6, 20), Mark(5, 6, 20)))
         scan()
+        val (kept, deleted) = marks()
+        db.annotationDao().deleteById(deleted.id)
         library.removeFolder(LibraryFolder(TREE, 1))
-        assertTrue(marks().isEmpty())
 
         scan()
+        assertEquals(listOf(kept), marks())
 
-        assertEquals(1, marks().size)
+        // Without its record the app knows its own marks from KOReader again.
+        File(folder.root, "state/koreader.json").delete()
+        start()
+        scan()
+        assertEquals(listOf(kept.id, deleted.id), marks().map { it.id })
+        assertEquals(listOf(2 to 0), highlights.report.value.map { it.brought to it.sent })
+        assertEquals(0, writes)
     }
 
     @Test
@@ -285,7 +293,7 @@ class KoreaderHighlightsTest {
 
         // KOReader opens the book: it takes the file, and saves the mark with its own.
         delete(IMPORT)
-        put("b/a.sdr/metadata.mobi.lua", file(LuaData.write(mapOf("annotations" to mapOf(1L to item))).decodeToString()), time = 2)
+        put("b/a.sdr/metadata.mobi.lua", saved(item), time = 2)
         scan()
 
         assertEquals(listOf(made.id), marks().map { it.id })
@@ -318,7 +326,7 @@ class KoreaderHighlightsTest {
         assertEquals(1, writes)
 
         delete(IMPORT)
-        put("b/a.sdr/metadata.mobi.lua", file(LuaData.write(mapOf("annotations" to mapOf(1L to item))).decodeToString()), time = 2)
+        put("b/a.sdr/metadata.mobi.lua", saved(item), time = 2)
         scan()
         assertTrue(IMPORT !in files)
         assertEquals("想法", marks().single().note)
@@ -429,6 +437,10 @@ class KoreaderHighlightsTest {
         }
         return file("-- a comment\nreturn {\n[\"annotations\"] = {$items},\n[\"cre_dom_version\"] = $domVersion,\n}\n")
     }
+
+    /** The metadata file once KOReader has taken [item] over. */
+    private fun saved(item: Map<*, *>): File =
+        file(LuaData.write(mapOf("annotations" to mapOf(1L to item), "cre_dom_version" to CreDom.VERSION)).decodeToString())
 
     private fun file(text: String): File = File.createTempFile("sidecar", ".lua", folder.root).apply { writeText(text) }
 

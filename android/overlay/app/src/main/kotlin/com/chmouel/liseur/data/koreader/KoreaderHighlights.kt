@@ -132,8 +132,7 @@ class KoreaderHighlights(
         if (known != null && file.metadata.modifiedAt != null && known.optString(STAMP) == stamp(file, book, passages(book))) {
             return false
         }
-        // The marks went with the book when it was taken off the shelf.
-        if (known?.optLong(ADDED) != book.addedAt || known.optString(BOOK) != book.url) known = null
+        if (known?.optString(BOOK) != book.url) known = null
 
         val metadata = try {
             KoreaderSidecar.read(bytes(file.metadata) ?: return false)
@@ -174,7 +173,7 @@ class KoreaderHighlights(
 
         state.put(
             document,
-            JSONObject().put(STAMP, stamp(file, book, passages(book))).put(BOOK, book.url).put(ADDED, book.addedAt)
+            JSONObject().put(STAMP, stamp(file, book, passages(book))).put(BOOK, book.url)
                 .put(TITLE, book.displayTitle).put(MARKS, links).put(WAITING, items.size).put(SKIPPED, JSONArray(skipped)),
         )
         return true
@@ -183,7 +182,7 @@ class KoreaderHighlights(
     /** What [update] goes by. When this is the same again there is nothing to do. */
     private fun stamp(file: KoreaderFile, book: Book, passages: List<BookAnnotation>): String = digest(
         listOf(
-            VERSION, file.metadata, file.import, book.addedAt, book.fileModifiedAt, book.openableUrl,
+            VERSION, file.metadata, file.import, book.url, book.fileModifiedAt, book.openableUrl,
             passages.map { it.id to look(it) },
         ).joinToString("\n"),
     )
@@ -235,7 +234,7 @@ class KoreaderHighlights(
         links.put(
             key,
             JSONObject().put(ID, id).put(CONTENT, digest(mark)).put(LOOK, there)
-                .put(CONFLICT, conflict).put(SENT, link?.optBoolean(SENT) ?: (twin != null)),
+                .put(CONFLICT, conflict).put(SENT, link?.optBoolean(SENT) ?: (twin != null && id != idOf(book, key))),
         )
         return true
     }
@@ -440,7 +439,6 @@ class KoreaderHighlights(
         // Of a book.
         private const val STAMP = "stamp"
         private const val BOOK = "book"
-        private const val ADDED = "added"
         private const val TITLE = "title"
         private const val MARKS = "marks"
         private const val WAITING = "waiting"
