@@ -5,7 +5,7 @@ import { collectApp } from "./app";
 import { collect, HashCache, latestEntries, TimedEntry } from "./collect";
 import { collectKoreader, KoreaderCache } from "./koreader";
 import { mergeLog } from "./log";
-import { emptyPdfLog, PdfLog, PdfLook, PdfSession, recordPdf } from "./pdf";
+import { emptyPdfLog, formaReads, PdfLog, PdfLook, PdfSession, recordPdf } from "./pdf";
 import { appSignature, ChangeDetector, folderSignature, koreaderSignature } from "./watch";
 
 interface Settings {
@@ -51,7 +51,7 @@ export default class ReadingLogPlugin extends Plugin {
     this.koreaderCache = saved?.koreaderCache ?? {};
     this.appCache = saved?.appCache ?? {};
     this.appEntries = saved?.appEntries ?? {};
-    this.pdfs = saved?.pdfs ?? emptyPdfLog();
+    this.pdfs = { ...emptyPdfLog(), ...saved?.pdfs };
     this.unmatched = saved?.unmatched ?? 0;
 
     this.addSettingTab(new ReadingLogSettingTab(this.app, this));
@@ -59,9 +59,11 @@ export default class ReadingLogPlugin extends Plugin {
     this.addRibbonIcon("book-open-check", "更新閱讀紀錄", () => this.update(false));
     this.app.workspace.onLayoutReady(() => {
       if (this.shouldAutoUpdate()) this.update(true);
+      this.takeFormaReads();
       this.registerInterval(
         window.setInterval(async () => {
           await this.lookAtPdf();
+          await this.takeFormaReads();
           await this.poll();
         }, POLL_SECONDS * 1000),
       );
@@ -132,15 +134,46 @@ export default class ReadingLogPlugin extends Plugin {
     if (!this.settings.recordPdfs || this.running) return;
     const front = this.pdfInFront();
     if (!this.pdfSession.shouldRecord(front?.look ?? null) || !front) return;
+    await this.writePdfs(async () => [await this.takePdf(front.look, front.view.file!, Date.now())]);
+  }
+
+  /** Forma shows PDFs in its own viewer, and says what was read through a read-only API. */
+  private async takeFormaReads() {
+    if (!this.settings.recordPdfs || this.running) return;
+    const api = (this.app as any).plugins?.plugins?.["xmind-trial"]?.api;
+    const fresh = formaReads(api).filter((read) => read.at > (this.pdfs.forma[read.path] ?? 0));
+    if (!fresh.length) return;
+    await this.writePdfs(async () => {
+      const entries: TimedEntry[] = [];
+      for (const read of fresh) {
+        const file = this.app.vault.getAbstractFileByPath(read.path);
+        if (file instanceof TFile) {
+          try {
+            entries.push(await this.takePdf(read, file, read.at));
+          } catch (error) {
+            console.warn("Reading Log", read.path, error);
+            continue; // Not marked as taken, so it is tried again.
+          }
+        }
+        this.pdfs.forma[read.path] = read.at;
+      }
+      return latestEntries(entries);
+    });
+  }
+
+  private takePdf(look: PdfLook, file: TFile, at: number) {
+    return recordPdf(this.pdfs, look, file.basename, at, async () =>
+      createHash("md5")
+        .update(Buffer.from(await this.app.vault.readBinary(file)))
+        .digest("hex"),
+    );
+  }
+
+  private async writePdfs(take: () => Promise<TimedEntry[]>) {
     this.running = true;
     try {
-      const file = front.view.file!;
-      const entry = await recordPdf(this.pdfs, front.look, file.basename, Date.now(), async () =>
-        createHash("md5")
-          .update(Buffer.from(await this.app.vault.readBinary(file)))
-          .digest("hex"),
-      );
-      await this.writeLog((content) => mergeLog(content, [entry], this.unmatched));
+      const entries = await take();
+      if (entries.length) await this.writeLog((content) => mergeLog(content, entries, this.unmatched));
       await this.save();
     } catch (error) {
       console.error("Reading Log", error);
@@ -306,7 +339,7 @@ class ReadingLogSettingTab extends PluginSettingTab {
  
     new Setting(this.containerEl)
       .setName("記錄 Obsidian 裡看的 PDF")
-      .setDesc("開著超過一分鐘才記。進度是看到最遠的那一頁。")
+      .setDesc("內建檢視器開著超過一分鐘才記；Forma 看過的都記。進度是看到最遠的那一頁。")
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.recordPdfs).onChange(async (value) => {
           this.plugin.settings.recordPdfs = value;

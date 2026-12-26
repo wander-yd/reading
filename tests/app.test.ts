@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { collectApp, parseAppProgress } from "../src/app";
 import { localDate } from "../src/collect";
-import { emptyPdfLog, PdfSession, recordPdf } from "../src/pdf";
+import { emptyPdfLog, formaReads, PdfSession, recordPdf } from "../src/pdf";
 import { appSignature } from "../src/watch";
 import { fakeEpub, md5 } from "./fixtures";
 
@@ -73,4 +73,21 @@ test("pdf: furthest page, and the same id after highlights are saved into the fi
   assert.deepEqual([back.id, back.percent, back.readAt], ["1".repeat(32), 50, 2000]);
   const renamed = await recordPdf(log, { ...look, path: "b.pdf", page: 1 }, "b", 3000, async () => "1".repeat(32));
   assert.equal(renamed.percent, 50);
+});
+
+test("forma: takes what is well formed, and nothing when Forma is off", () => {
+  const good = { path: "a.pdf", page: 3, pages: 10, at: 5000 };
+  const iso = { ...good, path: "b.pdf", at: "1970-01-01T00:00:09Z" };
+  const api = { pdfReads: () => [good, iso, { ...good, page: 0 }, { path: 1 }, null] };
+  assert.deepEqual(formaReads(api), [good, { ...iso, at: 9000 }]);
+  assert.deepEqual(formaReads(undefined), []);
+  assert.deepEqual(formaReads({ pdfReads: () => { throw new Error("off"); } }), []);
+});
+
+test("pdf: a late report does not move the date back", async () => {
+  const log = emptyPdfLog();
+  const look = { path: "a.pdf", page: 2, pages: 10 };
+  await recordPdf(log, look, "a", 9000, async () => "1".repeat(32));
+  const late = await recordPdf(log, { ...look, page: 6 }, "a", 4000, async () => "1".repeat(32));
+  assert.deepEqual([late.percent, late.readAt], [60, 9000]);
 });

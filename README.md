@@ -24,6 +24,9 @@ App 把進度寫在 `.reading/progress-*.json`。需要支援這個功能的 App
 
 在 Obsidian 打開 PDF，停留超過一分鐘就會記下。進度是看到最遠的那一頁。不想記可以在設定關掉。
 
+用 Forma 看的 PDF 也會記（需要 Forma 0.5.77 以上，且只限這台電腦上看的）。Forma 回報看過就記，沒有一分鐘的門檻。
+同一個檔案在兩個檢視器看過，只佔一行。
+
 ## 使用 Lithium
 
 1. 手機的 Lithium：Settings > Backups 做一份備份，複製到電腦的一個資料夾。
