@@ -95,14 +95,6 @@ out.mkdir(parents=True, exist_ok=True)
 width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
 
 adb("install", "-r", apk)
-# On a new emulator Play services restarts itself some time after the start, and
-# Android then ends every app that uses its fonts, with the book open.
-adb("root")
-adb("wait-for-device")
-adb("shell", "pm", "disable", "com.google.android.gms/com.google.android.gms.fonts.provider.FontsProvider")
-adb("unroot")
-time.sleep(3)
-adb("wait-for-device")
 adb("shell", "cmd", "locale", "set-app-locales", PACKAGE, "--locales", "zh-Hant-TW")
 adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
 adb("logcat", "-c")

@@ -113,7 +113,19 @@ jobs:
           cat emulator.log
           exit 1
       - name: Open a book and turn pages
-        run: python3 android/tools/smoke_test.py apk/*.apk screenshots
+        run: |
+          set -o pipefail
+          check() { python3 android/tools/smoke_test.py apk/*.apk screenshots | tee smoke.log; }
+          check && exit 0
+          # On a new emulator Play services restarts itself once, and Android then
+          # ends every app that uses its fonts. Only that is worth a second try.
+          grep -q "reason=12 (DEPENDENCY DIED)" smoke.log || exit 1
+          echo "Play services ended the app. Trying again."
+          adb uninstall com.chmouel.liseur.reading
+          adb shell cmd connectivity airplane-mode disable
+          adb shell rm -rf /sdcard/AABooks
+          rm -rf screenshots
+          check
       # Small copies in the log, for reviewers who cannot download artifacts.
       - name: Print the screenshots
         if: always()
