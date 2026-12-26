@@ -1,0 +1,318 @@
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
+index bd6398f..e8b3385 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
+@@ -43,12 +43,14 @@ import com.chmouel.liseur.data.library.CompanionBackupRepository
+ import com.chmouel.liseur.data.library.FinishedState
+ import com.chmouel.liseur.data.library.LithiumImport
+ import com.chmouel.liseur.data.library.LocalLibraryRepository
++import com.chmouel.liseur.data.library.OtherDevices
+ import com.chmouel.liseur.data.library.ProgressFile
+ import com.chmouel.liseur.data.library.ReadingPositionBackupRepository
+ import com.chmouel.liseur.data.library.ReadingSessionManager
+ import com.chmouel.liseur.data.library.SettingsBackupRepository
+ import com.chmouel.liseur.data.library.openableUri
+ import com.chmouel.liseur.data.library.permissionSafeAssetRetriever
++import com.chmouel.liseur.data.library.progressFilesIn
+ import com.chmouel.liseur.data.library.writeIntoWatchedFolder
+ import com.chmouel.liseur.data.liseursync.LiseurSyncAnnotations
+ import com.chmouel.liseur.data.liseursync.LiseurSyncCatalogClient
+@@ -649,6 +651,7 @@ class AppContainer(
+             book = database.bookDao()::getByUrl,
+             original = libraryRepository::original,
+             write = { folder, name, content -> writeIntoWatchedFolder(appContext, folder, name, content) },
++            device = android.os.Build.MODEL,
+         )
+     }
+ 
+@@ -663,6 +666,21 @@ class AppContainer(
+                 }
+             }
+ 
++    /** Where the other devices that share the watched folders left the books. */
++    val otherDevices by lazy {
++        OtherDevices(
++            folders = { database.libraryFolderDao().getAll().map { it.url } },
++            files = { folder -> progressFilesIn(appContext, folder) },
++            ownId = progressFile::id,
++            md5 = progressFile::md5,
++            bookDao = database.bookDao(),
++            progressDao = database.readingProgressDao(),
++            finishedState = finishedState,
++            stateFile = File(appContext.noBackupFilesDir, "other-devices.json"),
++            inTransaction = { work -> database.withTransaction { work() } },
++        )
++    }
++
+     /** Keeps highlights here and in KOReader alike, through the watched folders. */
+     val koreaderHighlights: KoreaderHighlights by lazy {
+         KoreaderHighlights(
+@@ -674,6 +692,7 @@ class AppContainer(
+             write = { file, content -> writeKoreaderImport(appContext, file, content) },
+             original = libraryRepository::original,
+             open = ::openQuietly,
++            device = progressFile::id,
+         )
+     }
+ 
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderViewModel.kt b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderViewModel.kt
+index 9b96c53..a3526d6 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderViewModel.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderViewModel.kt
+@@ -63,6 +63,8 @@ import com.chmouel.liseur.data.db.ReadingProgress
+ import com.chmouel.liseur.data.db.ReadingProgressDao
+ import com.chmouel.liseur.data.library.primaryEpubAuthors
+ import com.chmouel.liseur.data.library.LocalLibraryRepository
++import com.chmouel.liseur.data.library.OtherDevices
++import com.chmouel.liseur.data.library.OtherPlace
+ import com.chmouel.liseur.data.library.shareLatest
+ import com.chmouel.liseur.data.library.ReadingSessionManager
+ import com.chmouel.liseur.data.settings.AppSettingsRepository
+@@ -224,6 +226,7 @@ class ReaderViewModel(
+     private val pausedListening: PausedListening? = null,
+     private val listening: ListeningRequest? = null,
+     private val pendingRemotePull: (ReadingProgress) -> AudioPull? = { null },
++    private val otherDevices: OtherDevices? = null,
+ ) : ViewModel() {
+ 
+     /**
+@@ -575,6 +578,8 @@ class ReaderViewModel(
+         val bookOrbit: BookOrbitPullOffer? = null,
+         /** Set when [bookOrbit] was saved without a CFI, so it is only a fraction of the book. */
+         val bookOrbitApproximate: BookOrbitApproximateOffer? = null,
++        /** Where another device left the book, from the watched folders, and that place in the book here. */
++        val otherDevice: Pair<OtherPlace, Locator>? = null,
+     ) {
+         internal suspend fun resolve(bookId: String, coordinator: PositionSyncCoordinator): ResolveOutcome? {
+             val preview = preview ?: return null
+@@ -1146,6 +1151,66 @@ class ReaderViewModel(
+         }
+     }
+ 
++    /**
++     * Opens the book where another device that shares the watched folders was
++     * reading it, if that was later than here, with the way back to this
++     * device's own place.
++     */
++    private suspend fun continueFromOtherDevice(publication: Publication) {
++        val devices = otherDevices ?: return
++        val place = devices.newer(bookId) ?: return
++        val positions = positionsFor(publication)
++        val target = place.locate(publication, positions) ?: return
++        val before = progressDao.get(bookId)?.takeIf { it.hasSavedPlace }
++        if (!devices.take(bookId, place, target) || before == null) return
++        val local = runCatching { Locator.fromJSON(JSONObject(before.locatorJson)) }.getOrNull()
++        if (local != null && positions.resolve(local)?.position == positions.resolve(target)?.position) return
++        this@ReaderViewModel.publication = publication
++        offerWayBack(local, before.totalProgression ?: 0.0, previewOf(place, target))
++    }
++
++    private fun previewOf(place: OtherPlace, target: Locator) = SyncPreview(
++        local = lastLocator?.locations?.totalProgression,
++        remote = target.locations.totalProgression,
++        remoteAt = place.lastRead,
++        confidence = ResumeConfidence.APPROXIMATE,
++        remoteLocatorJson = target.toJSON().toString(),
++    )
++
++    /**
++     * Offers the place another device read this book at while it lay open
++     * here. The page on screen never moves by itself.
++     */
++    private fun maybeOfferOtherDevice() {
++        val devices = otherDevices ?: return
++        if (otherDeviceChecking || publication == null) return
++        otherDeviceChecking = true
++        val offeredGeneration = readingGeneration
++        viewModelScope.launch {
++            try {
++                if (!positionPublisher.flush(bookId)) return@launch
++                val place = devices.newer(bookId) ?: return@launch
++                if (place.written == otherDeviceDeclined) return@launch
++                val positions = positionsFor(publication ?: return@launch)
++                val target = place.locate(publication ?: return@launch, positions) ?: return@launch
++                val position = positions.resolve(target)?.position
++                if (!readerActive || readingGeneration != offeredGeneration || _catchUp.value != null) return@launch
++                if (position == lastLocator?.let(positions::resolve)?.position) return@launch
++                _catchUp.value = CatchUp(
++                    progression = target.locations.totalProgression ?: place.fraction,
++                    position = position,
++                    excerpt = null,
++                    remoteAt = place.lastRead,
++                    confidence = ResumeConfidence.APPROXIMATE,
++                    preview = previewOf(place, target),
++                    otherDevice = place to target,
++                )
++            } finally {
++                otherDeviceChecking = false
++            }
++        }
++    }
++
+     /** Puts the question away, leaving the server's answer on disk for later. */
+     fun dismissBookSync() {
+         if (_bookSync.value is BookSync.BookOrbitChoice) {
+@@ -1290,6 +1355,10 @@ class ReaderViewModel(
+     private var jumpBackTimer: Job? = null
+     private var catchUpChecking = false
+     private var catchUpDeclined: Double? = null
++    private var otherDeviceChecking = false
++
++    /** The date of the place of another device that was turned down. */
++    private var otherDeviceDeclined: String? = null
+     private var bookOrbitCatchUpChecking = false
+     private var bookOrbitWatch: Job? = null
+ 
+@@ -1639,6 +1708,7 @@ class ReaderViewModel(
+             // up on above is not waited for a second time, or the bound
+             // over it would mean nothing.
+             settlePreservedConflict(publication, abandonedRun = !syncFinished)
++            if (openAt == null && listening == null) continueFromOtherDevice(publication)
+ 
+             val stored = progressDao.get(bookId)
+             speed = ReadingSpeedEstimator(
+@@ -1835,7 +1905,9 @@ class ReaderViewModel(
+             // so going to it on purpose must still save it. If a fresh
+             // book's server place could not be verified, keep the start
+             // of the book as the baseline so opening alone does not save 0%.
+-            updatePositionSaveBaseline(unverifiedStart ?: storedTarget)
++            // Nor when it has no place yet: the start page would be the latest
++            // reading, and win over the place another device has it at.
++            updatePositionSaveBaseline(unverifiedStart ?: storedTarget ?: safeFallback?.let(::prepareLocator))
+             val primaryAuthors = primaryEpubAuthors(publication)
+             if (primaryAuthors != null) library.refreshAuthor(bookId, primaryAuthors, publication)
+             library.markOpened(bookId)
+@@ -2298,6 +2370,7 @@ class ReaderViewModel(
+         sessions.onResumed()
+         maybeOfferCatchUp()
+         maybeOfferBookOrbitCatchUp()
++        maybeOfferOtherDevice()
+     }
+ 
+     /**
+@@ -2359,6 +2432,14 @@ class ReaderViewModel(
+             return
+         }
+         val acceptedGeneration = readingGeneration
++        offer.otherDevice?.let { (place, target) ->
++            viewModelScope.launch {
++                if (!positionPublisher.flush(bookId) || readingGeneration != acceptedGeneration) return@launch
++                if (otherDevices?.take(bookId, place, target, forReader = true) != true) return@launch
++                goToRemotePosition(offer.preview ?: return@launch)
++            }
++            return
++        }
+         viewModelScope.launch {
+             if (!positionPublisher.flush(bookId) || readingGeneration != acceptedGeneration) return@launch
+             val outcome = offer.resolve(bookId, positionSync)
+@@ -2379,6 +2460,10 @@ class ReaderViewModel(
+             declineBookOrbitCatchUp(it)
+             return
+         }
++        offer?.otherDevice?.let { (place, _) ->
++            otherDeviceDeclined = place.written
++            return
++        }
+         catchUpDeclined = offer?.progression
+     }
+ 
+@@ -3862,6 +3947,7 @@ class ReaderViewModel(
+                     pausedListening = container.pausedListening,
+                     listening = listening,
+                     pendingRemotePull = container.audioStorage::pendingRemotePull,
++                    otherDevices = container.otherDevices,
+                 )
+             }
+         }
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPositionPersistenceTest.kt b/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPositionPersistenceTest.kt
+index c00bf8e..f1079b5 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPositionPersistenceTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPositionPersistenceTest.kt
+@@ -10,6 +10,7 @@ import com.chmouel.liseur.R
+ import com.chmouel.liseur.data.bookorbit.BookOrbitLocalPositionWriter
+ import com.chmouel.liseur.data.db.Book
+ import com.chmouel.liseur.data.db.BookAnnotationDao
++import com.chmouel.liseur.data.library.OtherDevices
+ import com.chmouel.liseur.data.remote.SyncOutcome
+ import com.chmouel.liseur.domain.FinishedOverride
+ import com.chmouel.liseur.sync.LatestPositionSync
+@@ -31,6 +32,8 @@ import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.runBlocking
+ import kotlinx.coroutines.test.resetMain
+ import kotlinx.coroutines.test.setMain
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.filterNotNull
+ import kotlinx.coroutines.withTimeout
+ import kotlinx.coroutines.withTimeoutOrNull
+ import kotlinx.coroutines.yield
+@@ -241,6 +244,70 @@ class ReaderPositionPersistenceTest {
+             assertEquals(dao.get(url)!!.positionRevision, latePull.openingAudioPull?.adopted)
+             models.clear()
+ 
++            // A book opened for the first time has no place until a page is turned,
++            // so that another device's place for it can still arrive.
++            val before = writes
++            val newUrl = book(context).toURI().toString()
++            container.database.bookDao().upsert(
++                Book(url = newUrl, title = "New", author = null, coverPath = null, source = null, addedAt = 0, lastOpenedAt = null),
++            )
++            var elsewhere = "[]"
++            val others = OtherDevices(
++                folders = { listOf("folder") },
++                files = { mapOf("progress-pc.json" to """{"format":"reading-app-progress","version":1,"books":$elsewhere}""".toByteArray()) },
++                ownId = { "own" }, md5 = { "m" }, bookDao = container.database.bookDao(), progressDao = dao,
++                finishedState = container.finishedState, stateFile = File(context.cacheDir, "other-devices.json"),
++            )
++            fun newBook() = ReaderViewModel(
++                bookUrl = requireNotNull(AbsoluteUrl(newUrl)), bookId = newUrl,
++                assetRetriever = container.assetRetriever, publicationOpener = container.publicationOpener,
++                progressDao = dao, bookDao = container.database.bookDao(),
++                annotationDao = annotations, typographyDao = container.database.typographyDao(),
++                bookScreenDao = container.database.bookScreenDao(), readingModeDao = container.database.bookReadingModeDao(),
++                library = container.libraryRepository, prefsRepo = container.readerPreferences,
++                readingPace = container.readingPace, positionSync = container.positionSync,
++                appSettings = container.appSettings, positionPublisher = publisher,
++                downloads = container.bookDownloads, seriesExtras = container.seriesExtras,
++                remoteAccount = container.remoteAccount, userFonts = container.userFonts,
++                sessionManager = container.readingSessions, otherDevices = others,
++            ).also { models.put("reader", it) }
++            val fresh = newBook()
++            assertNull(fresh.ready().initialLocator)
++            fresh.onReaderResumed()
++            fresh.onLocatorChanged(place(0.0), NavigatorPositionEvent.READER_MOVEMENT)
++            assertTrue(publisher.flush(newUrl))
++            assertEquals(before, writes)
++            assertNull(dao.get(newUrl))
++            fresh.onLocatorChanged(place(0.4), NavigatorPositionEvent.READER_MOVEMENT)
++            assertTrue(publisher.flush(newUrl))
++            assertEquals(before + 1, writes)
++
++            // Read later elsewhere while it lies open: offered, and taken when asked.
++            fun readElsewhere(chapter: String, progression: Double) {
++                val at = java.time.Instant.ofEpochMilli(System.currentTimeMillis())
++                elsewhere = """[{"md5":"m","percent":70,"lastRead":"$at","href":"$chapter","progression":$progression}]"""
++            }
++            Thread.sleep(5)
++            readElsewhere("two.xhtml", 0.5)
++            fresh.onReaderPaused()
++            fresh.onReaderResumed()
++            val offer = withTimeout(15_000) { fresh.catchUp.filterNotNull().first() }
++            assertEquals(0.4, requireNotNull(Locator.fromJSON(JSONObject(dao.get(newUrl)!!.locatorJson))).locations.progression!!, 0.000001)
++            fresh.acceptCatchUp(offer)
++            withTimeout(15_000) { while (fresh.lastLocator?.href?.toString() != "two.xhtml") delay(10) }
++            assertEquals("two.xhtml", JSONObject(dao.get(newUrl)!!.locatorJson).getString("href"))
++            models.clear()
++            assertTrue(publisher.flush(newUrl))
++
++            // Read later elsewhere while it is closed: it opens there, with the way back.
++            Thread.sleep(5)
++            readElsewhere("one.xhtml", 0.9)
++            withTimeout(15_000) { while (dao.openBooks.unlessOpen(newUrl) { true } != true) delay(10) }
++            val continued = newBook()
++            assertEquals(0.9, continued.ready().initialLocator!!.locations.progression!!, 0.000001)
++            assertEquals(0.5, continued.jumpBack.value!!.locator.locations.progression!!, 0.000001)
++            models.clear()
++
+             val emptyUrl = emptySpineBook(context).toURI().toString()
+             val emptyReader = ReaderViewModel(
+                 bookUrl = requireNotNull(AbsoluteUrl(emptyUrl)), bookId = emptyUrl,

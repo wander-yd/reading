@@ -47,6 +47,7 @@ class ProgressFileTest {
             if (folder == refused) throw IOException("read only")
             written += Triple(folder, name, JSONObject(String(content)))
         },
+        device = "Pixel",
     )
 
     private fun read(title: String, at: Double, on: Long, converted: Boolean = false, hiddenAt: Long? = null): Book {
@@ -89,10 +90,13 @@ class ProgressFileTest {
         assertTrue(name, name.matches(Regex("progress-[0-9a-f-]{36}\\.json")))
         assertEquals("reading-app-progress", content.getString("format"))
         assertEquals(1, content.getInt("version"))
+        assertEquals("Pixel", content.getString("device"))
         val book = lastBooks().single()
         assertEquals("900150983cd24fb0d6963f7d28e17f72", book.getString("md5"))
         assertEquals("Dune", book.getString("title"))
         assertEquals(42, book.getInt("percent"))
+        assertEquals(0.42, book.getDouble("fraction"), 0.0)
+        assertFalse(book.has("converted"))
         assertEquals("1970-01-01T00:00:01Z", book.getString("lastRead"))
         assertFalse(book.getBoolean("finished"))
         assertEquals("OEBPS/ch 3.xhtml", book.getString("href"))
@@ -109,6 +113,7 @@ class ProgressFileTest {
         val (watched, byHand) = lastBooks()
         assertEquals("900150983cd24fb0d6963f7d28e17f72", watched.getString("md5"))
         assertFalse(watched.has("href"))
+        assertEquals("OEBPS/ch 3.xhtml", watched.getJSONObject("converted").getString("href"))
         assertTrue(byHand.isNull("md5"))
         assertFalse(byHand.has("href"))
     }
@@ -149,5 +154,18 @@ class ProgressFileTest {
         refused = null
         assertTrue(progressFile().update())
         assertEquals(listOf("content://docs/tree/b", "content://docs/tree/a"), written.map { it.first })
+    }
+
+    @Test
+    fun `the id is the one in the name, also when it is asked for first`() = runTest {
+        val book = read("Dune", 0.42, on = 1_000)
+        originals[book.url] = "abc".toByteArray()
+        val id = progressFile().id()
+        assertEquals("900150983cd24fb0d6963f7d28e17f72", progressFile().md5(book))
+
+        progressFile().update()
+
+        assertEquals("progress-$id.json", written.single().second)
+        assertEquals(id, progressFile().id())
     }
 }

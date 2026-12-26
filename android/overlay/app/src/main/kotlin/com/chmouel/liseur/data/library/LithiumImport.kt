@@ -8,7 +8,6 @@ import com.chmouel.liseur.data.db.BookDao
 import com.chmouel.liseur.data.db.ReadingProgressDao
 import com.chmouel.liseur.domain.displayTitle
 import com.chmouel.liseur.domain.readingStatusFor
-import com.chmouel.liseur.reader.ResourceAddress
 import com.chmouel.liseur.reader.progress.BookPositions
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -153,19 +152,7 @@ class LithiumImport(
     private suspend fun locate(book: Book, place: LithiumPlace): Locator? {
         val publication = open(book) ?: return null
         try {
-            val chapter = ResourceAddress.canonicalPath(place.chapter) ?: return null
-            val link = publication.readingOrder
-                .firstOrNull { ResourceAddress.canonicalPath(it.url().toString()) == chapter }
-                ?: return null
-            val start = publication.locatorFromLink(link) ?: return null
-            val inChapter = start.copy(locations = Locator.Locations(progression = place.progression))
-            val progress = BookPositions.of(publication).resolve(inChapter) ?: return null
-            return inChapter.copy(
-                locations = inChapter.locations.copy(
-                    position = progress.position,
-                    totalProgression = progress.progression,
-                ),
-            )
+            return publication.placeIn(BookPositions.of(publication), place.chapter, place.progression)
         } finally {
             publication.close()
         }

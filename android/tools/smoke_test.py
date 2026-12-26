@@ -1,6 +1,7 @@
 """Install the APK on the running emulator, open the Chinese sample book, turn
 pages, send the progress to a stand-in for Nearo, read a MOBI with marks from
-KOReader, and import a Lithium backup, leaving a screenshot of every step.
+KOReader, import a Lithium backup, and go on where another device was reading,
+leaving a screenshot of every step.
 
 usage: smoke_test.py APK OUTPUT_DIR
 """
@@ -15,6 +16,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -428,23 +430,27 @@ def field(number, value):
 
 # A book that Lithium left halfway through the third of its four chapters.
 CHAPTERS = range(1, 5)
-epub = stored_zip([
-    ("mimetype", "application/epub+zip"),
-    ("META-INF/container.xml",
-     '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-     '<rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles>'
-     '</container>'),
-    ("OEBPS/book.opf",
-     '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
-     '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">lithium-test</dc:identifier>'
-     '<dc:title>LithiumTest</dc:title><dc:language>en</dc:language></metadata><manifest>'
-     + "".join(f'<item id="c{n}" href="c{n}.xhtml" media-type="application/xhtml+xml"/>' for n in CHAPTERS)
-     + "</manifest><spine>" + "".join(f'<itemref idref="c{n}"/>' for n in CHAPTERS) + "</spine></package>"),
-    *((f"OEBPS/c{n}.xhtml",
-       '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body>'
-       + "".join(f"<p>Chapter {n}, paragraph {p}. " + "Some words to read. " * 20 + "</p>" for p in range(100))
-       + "</body></html>") for n in CHAPTERS),
-])
+def book_of_chapters(title):
+    return stored_zip([
+        ("mimetype", "application/epub+zip"),
+        ("META-INF/container.xml",
+         '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+         '<rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles>'
+         '</container>'),
+        ("OEBPS/book.opf",
+         '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
+         '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">' + title + '</dc:identifier>'
+         '<dc:title>' + title + '</dc:title><dc:language>en</dc:language></metadata><manifest>'
+         + "".join(f'<item id="c{n}" href="c{n}.xhtml" media-type="application/xhtml+xml"/>' for n in CHAPTERS)
+         + "</manifest><spine>" + "".join(f'<itemref idref="c{n}"/>' for n in CHAPTERS) + "</spine></package>"),
+        *((f"OEBPS/c{n}.xhtml",
+           '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body>'
+           + "".join(f"<p>Chapter {n}, paragraph {p}. " + "Some words to read. " * 20 + "</p>" for p in range(100))
+           + "</body></html>") for n in CHAPTERS),
+    ])
+
+
+epub = book_of_chapters("LithiumTest")
 position = json.dumps({"position": 0.5, "url": "OEBPS/c3.xhtml"}).encode()
 libak = stored_zip([("data", b"".join(
     field(3, field(1, md5.encode()) + field(2, position) + field(5, 1_700_000_000_000))
@@ -525,6 +531,90 @@ if from_lithium["md5"] != hashlib.md5(epub).hexdigest() or from_lithium.get("hre
 mobi = in_file.get("测试书", {})
 if mobi.get("md5") != hashlib.md5((FIXTURES / "gbk.mobi").read_bytes()).hexdigest() or "href" in mobi:
     raise SystemExit(f"the MOBI is described wrongly: {mobi}")
+
+# Another device read the book later: it opens there, and that reading keeps its date.
+OWN = f"{FOLDER}/.reading/{names[0]}"
+
+
+def progress_file():
+    return {book["title"]: book for book in json.loads(adb("exec-out", "cat", OWN))["books"]}
+
+
+def open_book(title):
+    launch("com.chmouel.liseur.action.LIBRARY")
+    tap_text(title)
+    time.sleep(10)
+    if "開啟" in {n.get("text") for n in nodes()}:
+        tap_text("開啟")
+        time.sleep(10)
+
+
+def leave_other_device(chapter, progression, percent):
+    read = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    book = {"md5": hashlib.md5(epub).hexdigest(), "title": "LithiumTest", "author": None, "percent": percent,
+            "lastRead": read, "finished": False, "href": f"OEBPS/{chapter}", "progression": progression}
+    (out / "progress-kindle.json").write_text(
+        json.dumps({"format": "reading-app-progress", "version": 1, "device": "Kindle", "books": [book]}), "utf-8")
+    adb("push", str(out / "progress-kindle.json"), f"{FOLDER}/.reading/progress-kindle.json")
+    return read
+
+
+def wait_progress(right, what):
+    end = time.time() + 60
+    while not right(progress_file()):
+        if time.time() > end:
+            shot("failed")
+            check_crash()
+            raise SystemExit(f"{what}: {json.dumps(progress_file(), ensure_ascii=False)}")
+        time.sleep(3)
+
+
+read = leave_other_device("c1.xhtml", 0.5, 12)
+open_book("LithiumTest")
+shot("28-other-device")
+print("on screen:", [n.get("text") for n in nodes() if n.get("text")][:20])
+if not any("返回" in n.get("text", "") for n in nodes()):
+    raise SystemExit("there is no way back to the place on this device")
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
+wait_progress(lambda books: books["LithiumTest"].get("href") == "OEBPS/c1.xhtml"
+              and books["LithiumTest"]["lastRead"][:19] == read[:19],
+              "the place of the other device was not taken over with its date")
+print("after another device:", json.dumps(progress_file()["LithiumTest"]))
+open_book("LithiumTest")
+adb("shell", "input", "tap", str(width * 9 // 10), str(height // 2))
+time.sleep(3)
+# Read later elsewhere while it is open here: offered, not taken.
+read = leave_other_device("c4.xhtml", 0.5, 87)
+adb("shell", "input", "keyevent", "KEYCODE_HOME")
+time.sleep(3)
+# As the launcher does: the task comes back as it was.
+adb("shell", "am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+    "-f", "0x10200000", "-n", f"{PACKAGE}/com.chmouel.liseur.MainActivity")
+time.sleep(8)
+shot("29-offered")
+print("on screen:", [n.get("text") for n in nodes() if n.get("text")][:20])
+wait_progress(lambda books: books["LithiumTest"].get("href") == "OEBPS/c1.xhtml", "the open book was moved")
+if not any("繼續" in n.get("text", "") for n in nodes()):
+    raise SystemExit("the place of the other device is not offered")
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
+time.sleep(3)
+
+# Opening a book for the first time is not reading it: it would win over a place that is yet to arrive.
+(out / "fresh.epub").write_bytes(book_of_chapters("FreshTest"))
+adb("push", str(out / "fresh.epub"), f"{FOLDER}/fresh.epub")
+restart()
+wait_shelf({"FreshTest": True}, "30-fresh-shelf")
+open_book("FreshTest")
+shot("31-fresh")
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
+time.sleep(15)
+if "FreshTest" in progress_file():
+    raise SystemExit(f"a book that was only opened counts as read: {progress_file()['FreshTest']}")
+open_book("FreshTest")
+adb("shell", "input", "tap", str(width * 9 // 10), str(height // 2))
+time.sleep(3)
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
+wait_progress(lambda books: "FreshTest" in books, "a book that was read is not in the progress file")
 
 check_crash()
 if len(set(pages)) < 3:
