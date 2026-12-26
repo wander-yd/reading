@@ -27,7 +27,10 @@ MOBIS = [
 
 
 def adb(*args, binary=False):
-    result = subprocess.run(["adb", *args], check=True, capture_output=True, timeout=300)
+    result = subprocess.run(["adb", *args], capture_output=True, timeout=300)
+    if result.returncode:
+        print(f"adb {args} failed:", (result.stdout + result.stderr).decode("utf-8", "replace")[-2000:])
+        result.check_returncode()
     return result.stdout if binary else result.stdout.decode("utf-8", "replace")
 
 
@@ -91,7 +94,15 @@ atexit.register(report_exits)
 out.mkdir(parents=True, exist_ok=True)
 width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
 
-adb("install", "-r", apk)
+# The package manager can refuse for a while after Android says that it started.
+for attempt in range(10):
+    try:
+        adb("install", "-r", apk)
+        break
+    except subprocess.CalledProcessError:
+        if attempt == 9:
+            raise
+        time.sleep(15)
 adb("shell", "cmd", "locale", "set-app-locales", PACKAGE, "--locales", "zh-Hant-TW")
 adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
 adb("logcat", "-c")
