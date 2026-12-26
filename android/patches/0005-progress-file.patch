@@ -1,0 +1,137 @@
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
+index 5c684ba..5637b86 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
+@@ -39,11 +39,13 @@ import com.chmouel.liseur.data.library.CompanionBackupRepository
+ import com.chmouel.liseur.data.library.FinishedState
+ import com.chmouel.liseur.data.library.LithiumImport
+ import com.chmouel.liseur.data.library.LocalLibraryRepository
++import com.chmouel.liseur.data.library.ProgressFile
+ import com.chmouel.liseur.data.library.ReadingPositionBackupRepository
+ import com.chmouel.liseur.data.library.ReadingSessionManager
+ import com.chmouel.liseur.data.library.SettingsBackupRepository
+ import com.chmouel.liseur.data.library.openableUri
+ import com.chmouel.liseur.data.library.permissionSafeAssetRetriever
++import com.chmouel.liseur.data.library.writeIntoWatchedFolder
+ import com.chmouel.liseur.data.liseursync.LiseurSyncAnnotations
+ import com.chmouel.liseur.data.liseursync.LiseurSyncCatalogClient
+ import com.chmouel.liseur.data.liseursync.LiseurSyncDeleteClient
+@@ -102,6 +104,7 @@ import com.chmouel.liseur.sync.LiveSyncConnector
+ import com.chmouel.liseur.sync.NearoReadingWorker
+ import com.chmouel.liseur.sync.PositionSyncCoordinator
+ import com.chmouel.liseur.sync.PositionSyncWorker
++import com.chmouel.liseur.sync.ProgressFileWorker
+ import com.chmouel.liseur.sync.ReadingPositionPublisher
+ import com.chmouel.liseur.sync.SyncScope
+ import com.chmouel.liseur.translate.AccountTranslationClears
+@@ -630,6 +633,18 @@ class AppContainer(
+         )
+     }
+ 
++    /** Leaves the reading progress in the watched folders, for Obsidian. */
++    val progressFile by lazy {
++        ProgressFile(
++            stateFile = File(appContext.noBackupFilesDir, "progress-file.json"),
++            folders = { database.libraryFolderDao().getAll().map { it.url } },
++            progress = database.readingProgressDao()::getAll,
++            book = database.bookDao()::getByUrl,
++            original = libraryRepository::original,
++            write = { folder, name, content -> writeIntoWatchedFolder(appContext, folder, name, content) },
++        )
++    }
++
+     /** Brings reading places over from a Lithium backup. */
+     val lithiumImport by lazy {
+         LithiumImport(
+@@ -648,6 +663,7 @@ class AppContainer(
+                     }
+             },
+             inTransaction = { work -> database.withTransaction { work() } },
++            onMoved = { ProgressFileWorker.enqueue(appContext) },
+         )
+     }
+ 
+@@ -1368,6 +1384,7 @@ class AppContainer(
+             scheduleClose = {
+                 PositionSyncWorker.pushBook(context.applicationContext, it)
+                 if (nearoKey.configured.value) NearoReadingWorker.enqueue(context.applicationContext)
++                ProgressFileWorker.enqueue(context.applicationContext)
+                 readingTracker.bookChanged(it)
+             },
+             onError = { message, error -> Log.e("reading-position", message, error) },
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/LiseurApplication.kt b/app/src/main/kotlin/com/chmouel/liseur/LiseurApplication.kt
+index 66cf8a8..b65e2aa 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/LiseurApplication.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/LiseurApplication.kt
+@@ -18,6 +18,7 @@ import com.chmouel.liseur.domain.shouldSyncOnForeground
+ import com.chmouel.liseur.insights.foregroundProperties
+ import com.chmouel.liseur.insights.installLocalCrashHandler
+ import com.chmouel.liseur.sync.PositionSyncWorker
++import com.chmouel.liseur.sync.ProgressFileWorker
+ import com.chmouel.liseur.sync.SyncScope
+ import com.chmouel.liseur.ui.launch.updateListeningShortcut
+ import com.chmouel.liseur.ui.settings.AppLocales
+@@ -72,6 +73,8 @@ class LiseurApplication : Application(), SingletonImageLoader.Factory {
+         container.readingTracker.resume()
+         container.librarySync.resume()
+         PositionSyncWorker.schedulePeriodic(this)
++        // For reading done before a folder was watched, or before this version.
++        ProgressFileWorker.enqueue(this)
+         WidgetUpdater.retireLegacyWork(this)
+         syncWhenBroughtToTheFore()
+     }
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
+index 1c8cba5..381e6ba 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
+@@ -10,6 +10,7 @@ import com.chmouel.liseur.data.remote.isHtmlBookResponse
+ import com.chmouel.liseur.data.mobi.MobiException
+ import com.chmouel.liseur.data.mobi.MobiToEpub
+ import java.io.IOException
++import java.io.InputStream
+ import okio.buffer
+ import okio.source
+ import android.os.Build
+@@ -129,6 +130,30 @@ class LocalLibraryRepository(
+ 
+     private val watchedMobis by lazy { WatchedMobis(File(context.noBackupFilesDir, "watched-mobis.json")) }
+ 
++    /**
++     * The file [book] was made from: its own, or the MOBI in a watched folder
++     * it was converted from. Null when that is not known or not there.
++     */
++    fun original(book: Book): InputStream? {
++        val file = book.openableUri()?.let(Uri::parse) ?: return null
++        val stream = context.contentResolver.openInputStream(file) ?: return null
++        if (file.scheme != "file" || stream.use(MobiToEpub::sourcePartialMd5) == null) {
++            return context.contentResolver.openInputStream(file)
++        }
++        val tree = book.source?.let(Uri::parse) ?: return null
++        return watchedMobis.documentsOf(book.url).firstNotNullOfOrNull { identity ->
++            val (authority, id) = identity.split('\u0000', limit = 2)
++            if (authority != tree.authority) return@firstNotNullOfOrNull null
++            try {
++                context.contentResolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id))
++            } catch (_: IOException) {
++                null
++            } catch (_: SecurityException) {
++                null
++            }
++        }
++    }
++
+     /**
+      * Starts watching a folder.
+      *
+@@ -1453,8 +1478,9 @@ class LocalLibraryRepository(
+                     val mime = if (mimeCol >= 0) it.getString(mimeCol) else null
+                     val isMobi = mime in MOBI_MIME_TYPES || name.substringAfterLast('.').lowercase(Locale.ROOT) in MOBI_EXTENSIONS
+                     when {
+-                        // Syncthing keeps the old versions of files here.
+-                        mime == DocumentsContract.Document.MIME_TYPE_DIR -> if (name != ".stversions") walk(id)
++                        // Syncthing keeps the old versions of files in the one, and we write in the other.
++                        mime == DocumentsContract.Document.MIME_TYPE_DIR ->
++                            if (name != ".stversions" && name != ProgressFile.DIRECTORY) walk(id)
+                         isMobi || mime == "application/epub+zip" ||
+                             name.endsWith(".epub", ignoreCase = true) -> {
+                             val modifiedAt = (

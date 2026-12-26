@@ -11,7 +11,6 @@ import com.chmouel.liseur.domain.readingStatusFor
 import com.chmouel.liseur.reader.ResourceAddress
 import com.chmouel.liseur.reader.progress.BookPositions
 import java.io.IOException
-import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -58,6 +57,7 @@ class LithiumImport(
     private val open: suspend (Book) -> Publication?,
     private val inTransaction: suspend (suspend () -> Unit) -> Unit = { it() },
     private val now: () -> Long = System::currentTimeMillis,
+    private val onMoved: () -> Unit = {},
 ) {
     private val mutableState = MutableStateFlow<LithiumImportState>(LithiumImportState.Idle)
     val state: StateFlow<LithiumImportState> = mutableState.asStateFlow()
@@ -92,7 +92,7 @@ class LithiumImport(
         if (places.isNotEmpty()) {
             for (book in bookDao.allOpenable()) {
                 currentCoroutineContext().ensureActive()
-                val place = md5(book)?.let(places::get) ?: continue
+                val place = fileMd5(book)?.let(places::get) ?: continue
                 found += place.md5
                 val outcome = when (apply(book, place)) {
                     true -> moved
@@ -102,6 +102,7 @@ class LithiumImport(
                 outcome += book.displayTitle
             }
         }
+        if (moved.isNotEmpty()) onMoved()
         return LithiumImportState.Done(moved, kept, failed, missing = places.size - found.size)
     }
 
@@ -170,19 +171,10 @@ class LithiumImport(
         }
     }
 
-    private suspend fun md5(book: Book): String? = withContext(Dispatchers.IO) {
+    private suspend fun fileMd5(book: Book): String? = withContext(Dispatchers.IO) {
         val uri = book.openableUri() ?: return@withContext null
         try {
-            context.contentResolver.openInputStream(Uri.parse(uri))?.use { input ->
-                val digest = MessageDigest.getInstance("MD5")
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    digest.update(buffer, 0, read)
-                }
-                digest.digest().joinToString("") { "%02x".format(it) }
-            }
+            context.contentResolver.openInputStream(Uri.parse(uri))?.use(::md5)
         } catch (_: IOException) {
             null
         } catch (_: SecurityException) {

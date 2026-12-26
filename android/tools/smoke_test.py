@@ -388,6 +388,28 @@ print("sent for the book from Lithium:", json.dumps(resumed, ensure_ascii=False)
 if resumed["title"] != "LithiumTest" or not 55 <= resumed["percent"] <= 70:
     raise SystemExit("the book did not open where Lithium left it")
 
+# The same progress is left in the watched folder, for Obsidian.
+deadline = time.time() + 60
+while True:
+    names = [n for n in adb("shell", "ls", "-a", f"{FOLDER}/.reading 2>/dev/null || true").split() if n.endswith(".json")]
+    listed = json.loads(adb("exec-out", "cat", f"{FOLDER}/.reading/{names[0]}")) if names else {"books": []}
+    in_file = {book["title"]: book for book in listed["books"]}
+    if in_file.get("LithiumTest", {}).get("percent") == resumed["percent"]:
+        break
+    if time.time() > deadline:
+        raise SystemExit(f"the progress file is not up to date: {names} {listed}")
+    time.sleep(3)
+print("progress file:", names, json.dumps(listed, ensure_ascii=False))
+if len(names) != 1 or not re.fullmatch(r"progress-[0-9a-f-]{36}\.json", names[0]):
+    raise SystemExit(f"unexpected files for Obsidian: {names}")
+from_lithium = in_file["LithiumTest"]
+if from_lithium["md5"] != hashlib.md5(epub).hexdigest() or from_lithium.get("href") != "OEBPS/c3.xhtml":
+    raise SystemExit(f"the book is described wrongly: {from_lithium}")
+on_device = {line.split()[0] for line in adb("shell", f"find {FOLDER} -type f -exec md5sum {{}} +").splitlines()}
+mobis_in_file = [book for book in listed["books"] if book["md5"] in on_device and "href" not in book]
+if not mobis_in_file:
+    raise SystemExit("no MOBI of the watched folder is in the progress file with the MD5 of its file")
+
 check_crash()
 if len(set(pages)) < 3:
     raise SystemExit("tapping the right edge did not turn pages")
