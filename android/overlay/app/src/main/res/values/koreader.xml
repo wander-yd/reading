@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="koreader_highlights">Highlights from KOReader</string>
+    <string name="koreader_highlights_none">None yet. They appear by themselves from the watched folders</string>
+    <string name="koreader_highlights_brought">Brought over: %1$d</string>
+    <string name="koreader_highlights_brought_skipped">Brought over: %1$d. Not found in the book: %2$d</string>
+    <string name="koreader_highlights_how">Highlights and notes made in KOReader (on a Kindle, for example) are read from the .sdr folder beside each book in a watched folder, whenever the library is refreshed. Those files are not changed. A highlight deleted on one device stays on the other.</string>
+    <string name="koreader_highlights_book">%1$s: %2$d</string>
+    <string name="koreader_highlights_skipped">Not found in the book, so left out: %1$d</string>
+</resources>

@@ -13,7 +13,7 @@ commit in `UPSTREAM`, with our changes on top:
 - `overlay/`: files copied over the checkout: the Traditional Chinese strings,
   the code that sends reading progress to Nearo (`data/nearo/`), and the MOBI
   converter (`data/mobi/`). Regenerate the translated files except
-  `nearo.xml`, `mobi.xml` and `lithium.xml` with `tools/make_zh_hant.py` after
+  `nearo.xml`, `mobi.xml`, `lithium.xml` and `koreader.xml` with `tools/make_zh_hant.py` after
   moving `UPSTREAM`.
 
 A MOBI or AZW3 file without DRM, added by hand, opened from another app or found
@@ -54,6 +54,21 @@ and is rewritten when a book is left or the app starts, if something changed.
 Hidden books are not in it. A MOBI added by hand has no MD5, because its
 original is not kept.
 
+Highlights and notes made in KOReader come over from the watched folders
+(`data/koreader/`). Beside `Book.mobi` KOReader keeps
+`Book.sdr/metadata.mobi.lua`, which is read as data, never run and never
+written. A mark there names a text node and an offset in it. `CreDom.kt` works
+out those names the way KOReader's engine (crengine) does, from the MOBI or the
+EPUB itself; `MarkPlacer.kt` then finds the same words in the book as the app
+shows it. A mark whose words are not at its place, and are not in the book
+exactly once, is left out and listed in Settings > Library > Highlights from
+KOReader. A mark is added once: deleted here it stays deleted, deleted in
+KOReader it stays here, and a change in KOReader is followed unless the mark was
+changed here too. The `.nodes` files in `src/test/resources/koreader/` are the
+output of crengine `b32a88ff`, the one in KOReader v2026.07, for the random text
+beside them. An engine that numbers nodes differently would make marks go
+missing, not go to a wrong place.
+
 The `Android reader` workflow builds the APK, runs Liseur's unit tests, and
 opens a book on an emulator and sends its progress to a stand-in server. The APK
 is signed with the key in the `ANDROID_KEYSTORE` and
@@ -66,6 +81,9 @@ published by `tools/publish.sh` as the pre-release `0.0.N`, with `N` = 1000 +
 the workflow run number. The five newest are kept. A commit that does not
 contain the last released one is not published, so merge that tag (with a merge
 commit, not a squash) before building further work.
+
+A push whose last commit message contains `[no release]` is built and tested but
+not published.
 
 On the phone, add `https://github.com/wander-yd/reading` to
 [Obtainium](https://github.com/ImranR98/Obtainium) with "Include prereleases"

@@ -1,6 +1,6 @@
 """Install the APK on the running emulator, open the Chinese sample book, turn
-pages, send the progress to a stand-in for Nearo, read a MOBI, and import a Lithium
-backup, leaving a screenshot of every step.
+pages, send the progress to a stand-in for Nearo, read a MOBI with marks from
+KOReader, and import a Lithium backup, leaving a screenshot of every step.
 
 usage: smoke_test.py APK OUTPUT_DIR
 """
@@ -275,6 +275,75 @@ wait_shelf({"測試書": True, "测试书": True}, "17-watched")
 adb("shell", "rm", f"{FOLDER}/sub/two.mobi")
 restart()
 wait_shelf({"測試書": True, "测试书": False}, "17-watched-gone")
+
+# What KOReader on a Kindle marked in the MOBI of the watched folder is marked here too.
+KOREADER_MARKS = [
+    ("/html/body/body/p[3]/text()", 6, 26, "月他黃宇為洪有說黃大宿玄宙個這宇張宙子個", None),
+    ("/html/body/body/p[4]/text()", 6, 20, "到宇黃不中們是我人地來人盈荒", "smoke test note"),
+    ("/html/body/body/p[9]/text()", 0, 4, "這句不在書裡", None),
+]
+sidecar = "-- one.sdr/metadata.mobi.lua\nreturn {\n    [\"annotations\"] = {\n" + "".join(
+    f'        [{n}] = {{\n            ["color"] = "yellow",\n            ["datetime"] = "2026-12-26 10:00:0{n}",\n'
+    f'            ["drawer"] = "lighten",\n' + (f'            ["note"] = "{note}",\n' if note else "")
+    + f'            ["page"] = "{node}.{start}",\n            ["pos0"] = "{node}.{start}",\n'
+    f'            ["pos1"] = "{node}.{end}",\n            ["text"] = "{text}",\n        }},\n'
+    for n, (node, start, end, text, note) in enumerate(KOREADER_MARKS, 1)
+) + "    },\n    [\"doc_pages\"] = 40,\n}\n"
+(out / "metadata.mobi.lua").write_text(sidecar, "utf-8")
+adb("shell", "mkdir", "-p", f"{FOLDER}/one.sdr")
+adb("push", str(out / "metadata.mobi.lua"), f"{FOLDER}/one.sdr/metadata.mobi.lua")
+restart()
+time.sleep(10)
+launch("com.chmouel.liseur.action.LIBRARY")
+tap_text("設定")
+time.sleep(3)
+for _ in range(6):
+    if shelved("Kindle（KOReader）的劃線"):
+        break
+    swipe_up()
+    time.sleep(2)
+deadline = time.time() + 60
+while not shelved("已帶過來 2 條，1 條在書裡找不到"):
+    if time.time() > deadline:
+        shot("failed")
+        check_crash()
+        raise SystemExit(f"the marks from KOReader did not arrive: {[n.get('text') for n in nodes() if n.get('text')]}")
+    time.sleep(3)
+tap_text("Kindle（KOReader）的劃線")
+time.sleep(2)
+shot("17-koreader-marks")
+if not shelved("這句不在書裡"):
+    raise SystemExit("the mark that is not in the book is not named")
+tap_text("關閉")
+
+
+def marked_pixels():
+    """How much of the screen has the yellow of a highlight."""
+    data = adb("exec-out", "screencap", binary=True)
+    pixels = data[len(data) - width * height * 4:]
+    return sum(r > 200 and g > 170 and b < 190 and r - b > 50
+               for r, g, b in zip(pixels[::4], pixels[1::4], pixels[2::4]))
+
+
+before = len(received)
+tap_text("書庫")
+time.sleep(3)
+tap_text("測試書")
+time.sleep(10)
+if "開啟" in {n.get("text") for n in nodes()}:
+    tap_text("開啟")
+    time.sleep(10)
+marked = []
+for page in range(3):
+    shot(f"17-koreader-page-{page}")
+    marked.append(marked_pixels())
+    adb("shell", "input", "tap", str(width * 9 // 10), str(height // 2))
+    time.sleep(3)
+print("highlighted pixels by page:", marked)
+if max(marked) < 5000:
+    raise SystemExit("the marks from KOReader are not drawn on the page")
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
+wait_for(before + 1, "the progress in the marked book")
 
 # A MOBI opened from another app is converted, read, and sent like any book.
 step = 18

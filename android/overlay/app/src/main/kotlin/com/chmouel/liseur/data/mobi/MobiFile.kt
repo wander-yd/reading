@@ -29,12 +29,12 @@ internal class MobiIndex(val entries: List<Entry>, val strings: Map<Int, ByteArr
 
 /**
  * The records of an unprotected Kindle file: MOBI 6, KF8 (AZW3), or both in
- * one file, in which case the KF8 half is read.
+ * one file, in which case the KF8 half is read unless [preferMobi6][MobiFile] is set.
  *
  * Follows the MIT-licensed `mobi.js` of foliate-js, Copyright (c) 2022 John
  * Factotum; see `LICENSE-foliate-js`.
  */
-internal class MobiFile(private val file: RandomAccessFile) {
+internal class MobiFile(private val file: RandomAccessFile, preferMobi6: Boolean = false) {
 
     private val offsets: LongArray
     private val header: ByteArray
@@ -57,7 +57,7 @@ internal class MobiFile(private val file: RandomAccessFile) {
         val firstExth = readExth(first)
         firstResource = first.field(108) ?: NONE
         val boundary = firstExth[EXTH_BOUNDARY]?.first()?.takeIf { it.size == 4 }?.i32(0) ?: NONE
-        val second = if (first.version() < 8 && boundary in 1 until count) {
+        val second = if (!preferMobi6 && first.version() < 8 && boundary in 1 until count) {
             runCatching { checkedHeader(boundary) }.getOrNull()?.takeIf { it.version() >= 8 }
         } else {
             null

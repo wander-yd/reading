@@ -1,0 +1,257 @@
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
+index 5637b86f..a8d13a26 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
+@@ -1,6 +1,7 @@
+ package com.chmouel.liseur
+ 
+ import android.content.Context
++import android.net.Uri
+ import android.util.Log
+ import androidx.room.Room
+ import androidx.room.withTransaction
+@@ -24,10 +25,12 @@ import com.chmouel.liseur.data.calibre.BulkDownloadStore
+ import com.chmouel.liseur.data.calibre.CalibreCatalogClient
+ import com.chmouel.liseur.data.calibre.CalibreFileSource
+ import com.chmouel.liseur.data.calibre.KoboSyncRepository
++import com.chmouel.liseur.data.db.Book
+ import com.chmouel.liseur.data.db.LiseurDatabase
+ import com.chmouel.liseur.data.komga.KomgaCatalogClient
+ import com.chmouel.liseur.data.komga.KomgaFileSource
+ import com.chmouel.liseur.data.komga.KomgaSyncRepository
++import com.chmouel.liseur.data.koreader.KoreaderHighlights
+ import com.chmouel.liseur.data.kosync.KosyncAccountRepository
+ import com.chmouel.liseur.data.kosync.KosyncPositionSync
+ import com.chmouel.liseur.data.kosync.KosyncProgressPointer
+@@ -145,6 +148,7 @@ import kotlinx.coroutines.flow.map
+ import kotlinx.coroutines.flow.onStart
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
++import org.readium.r2.shared.publication.Publication
+ import org.readium.r2.shared.util.AbsoluteUrl
+ import org.readium.r2.shared.util.getOrElse
+ import org.readium.r2.shared.util.http.DefaultHttpClient
+@@ -554,6 +558,7 @@ class AppContainer(
+                 if (mobileDownloadPrompt.forRequest() == DownloadNetwork.ONCE) transfer()
+                 else appContext.onPreferredNetwork(transfer)
+             },
++            onKoreaderFiles = { koreaderHighlights.update(it) },
+         )
+ 
+     /** Highlights and notes written to a file, and read back on another device. */
+@@ -645,6 +650,30 @@ class AppContainer(
+         )
+     }
+ 
++    /** The book opened without asking anyone anything, or null when that does not work. */
++    private suspend fun openQuietly(book: Book): Publication? =
++        book.openableUri()?.let { AbsoluteUrl(it) }
++            ?.let { assetRetriever.retrieve(it).getOrNull() }
++            ?.let { asset ->
++                publicationOpener.open(asset, allowUserInteraction = false).getOrElse {
++                    asset.close()
++                    null
++                }
++            }
++
++    /** Brings highlights over from the files KOReader leaves in the watched folders. */
++    val koreaderHighlights by lazy {
++        KoreaderHighlights(
++            stateFile = File(appContext.noBackupFilesDir, "koreader-highlights.json"),
++            workDir = appContext.cacheDir,
++            annotationDao = database.annotationDao(),
++            book = database.bookDao()::getByUrl,
++            read = { appContext.contentResolver.openInputStream(Uri.parse(it)) },
++            original = libraryRepository::original,
++            open = ::openQuietly,
++        )
++    }
++
+     /** Brings reading places over from a Lithium backup. */
+     val lithiumImport by lazy {
+         LithiumImport(
+@@ -652,16 +681,7 @@ class AppContainer(
+             bookDao = database.bookDao(),
+             progressDao = database.readingProgressDao(),
+             finishedState = finishedState,
+-            open = { book ->
+-                book.openableUri()?.let { AbsoluteUrl(it) }
+-                    ?.let { assetRetriever.retrieve(it).getOrNull() }
+-                    ?.let { asset ->
+-                        publicationOpener.open(asset, allowUserInteraction = false).getOrElse {
+-                            asset.close()
+-                            null
+-                        }
+-                    }
+-            },
++            open = ::openQuietly,
+             inTransaction = { work -> database.withTransaction { work() } },
+             onMoved = { ProgressFileWorker.enqueue(appContext) },
+         )
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
+index 381e6ba1..09c785c1 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
+@@ -8,6 +8,7 @@ import android.net.Uri
+ import com.chmouel.liseur.data.remote.BOOK_HEADER_BYTES
+ import com.chmouel.liseur.data.remote.isHtmlBookResponse
+ import com.chmouel.liseur.data.mobi.MobiException
++import com.chmouel.liseur.data.koreader.KoreaderFile
+ import com.chmouel.liseur.data.mobi.MobiToEpub
+ import java.io.IOException
+ import java.io.InputStream
+@@ -100,6 +101,8 @@ class LocalLibraryRepository(
+     private val fingerprints: BookFingerprintStore,
+     scope: CoroutineScope? = null,
+     private val onAudiobookNetwork: suspend (suspend () -> DownloadOutcome) -> DownloadOutcome? = { null },
++    /** Told after each scan which books have a metadata file of KOReader beside them. */
++    private val onKoreaderFiles: suspend (List<KoreaderFile>) -> Unit = {},
+ ) {
+     // A sample comes from an https address; a redirect to plain http is refused, not followed.
+     private val sampleDownloader by lazy {
+@@ -1080,6 +1083,18 @@ class LocalLibraryRepository(
+             shelve(treeUri, scanned.files, prune = scanned.complete)
+         }
+         conversionLock.withLock { shelveMobis(treeUri, scanned) }
++        if (scanned.sidecars.isNotEmpty() && isWatched(treeUri)) onKoreaderFiles(koreaderFiles(scanned.sidecars))
++    }
++
++    private suspend fun koreaderFiles(sidecars: List<ScannedSidecar>): List<KoreaderFile> {
++        val shelf = bookDao.allOnce().groupBy { documentIdentity(it.documentUrl) }
++        return sidecars.mapNotNull { (of, file) ->
++            val document = documentIdentity(of.toString()) ?: return@mapNotNull null
++            val bookUrl = watchedMobis[document]?.bookUrl
++                ?: shelf[document]?.let { books -> books.firstOrNull { !it.hidden } ?: books.first() }?.url
++                ?: return@mapNotNull null
++            KoreaderFile(bookUrl, file.uri.toString(), file.modifiedAt, file.sizeBytes)
++        }
+     }
+ 
+     private suspend fun isWatched(treeUri: Uri): Boolean = folderDao.getAll().any { it.url == treeUri.toString() }
+@@ -1393,7 +1408,15 @@ class LocalLibraryRepository(
+      * queried. The files are still the files; only the *absence* of a
+      * file becomes unsafe to act on.
+      */
+-    private class ScannedFolder(val files: List<ScannedBook>, val mobis: List<ScannedBook>, val complete: Boolean)
++    private class ScannedFolder(
++        val files: List<ScannedBook>,
++        val mobis: List<ScannedBook>,
++        val sidecars: List<ScannedSidecar>,
++        val complete: Boolean,
++    )
++
++    /** KOReader's metadata [file] for the book at [of]. */
++    private data class ScannedSidecar(val of: Uri, val file: ScannedBook)
+ 
+     /**
+      * Walks a folder with one query per directory, or null when the
+@@ -1427,9 +1450,11 @@ class LocalLibraryRepository(
+         )
+         val found = mutableListOf<ScannedBook>()
+         val mobis = mutableListOf<ScannedBook>()
++        val sidecars = mutableListOf<ScannedSidecar>()
+         var complete = true
+ 
+-        fun walk(documentId: String) {
++        /** [described] is the books that a KOReader folder is for, by the name their metadata file has in it. */
++        fun walk(documentId: String, described: Map<String, Uri> = emptyMap()) {
+             val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
+             val cursor = runCatching {
+                 context.contentResolver.query(children, projection, null, null, null)
+@@ -1444,6 +1469,8 @@ class LocalLibraryRepository(
+                 complete = false
+                 return
+             }
++            val directories = mutableListOf<Pair<String, String>>()
++            val books = mutableMapOf<String, Uri>()
+             cursor.use {
+                 // A provider that is still fetching hands back what it
+                 // has so far and says so in the cursor's extras, and one
+@@ -1477,27 +1504,38 @@ class LocalLibraryRepository(
+                     val name = if (nameCol >= 0) it.getString(nameCol).orEmpty() else ""
+                     val mime = if (mimeCol >= 0) it.getString(mimeCol) else null
+                     val isMobi = mime in MOBI_MIME_TYPES || name.substringAfterLast('.').lowercase(Locale.ROOT) in MOBI_EXTENSIONS
++                    fun scanned() = ScannedBook(
++                        uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id),
++                        modifiedAt = (if (modifiedCol < 0 || it.isNull(modifiedCol)) 0L else it.getLong(modifiedCol))
++                            .takeIf { at -> at > 0 },
++                        sizeBytes = if (sizeCol < 0 || it.isNull(sizeCol)) null else it.getLong(sizeCol),
++                    )
+                     when {
+                         // Syncthing keeps the old versions of files in the one, and we write in the other.
+                         mime == DocumentsContract.Document.MIME_TYPE_DIR ->
+-                            if (name != ".stversions" && name != ProgressFile.DIRECTORY) walk(id)
++                            if (name != ".stversions" && name != ProgressFile.DIRECTORY) directories += id to name
+                         isMobi || mime == "application/epub+zip" ||
+                             name.endsWith(".epub", ignoreCase = true) -> {
+-                            val modifiedAt = (
+-                                if (modifiedCol < 0 || it.isNull(modifiedCol)) 0L else it.getLong(modifiedCol)
+-                                ).takeIf { at -> at > 0 }
+-                            val sizeBytes =
+-                                if (sizeCol < 0 || it.isNull(sizeCol)) null else it.getLong(sizeCol)
+-                            val books = if (isMobi) mobis else found
+-                            books += ScannedBook(
+-                                DocumentsContract.buildDocumentUriUsingTree(treeUri, id),
+-                                modifiedAt,
+-                                sizeBytes,
+-                            )
++                            val file = scanned()
++                            (if (isMobi) mobis else found) += file
++                            books[name] = file.uri
+                         }
++                        name in described -> sidecars += ScannedSidecar(described.getValue(name), scanned())
+                     }
+                 }
+             }
++            for ((id, name) in directories) {
++                val title = name.removeSuffix(".sdr")
++                walk(
++                    id,
++                    if (title == name) {
++                        emptyMap()
++                    } else {
++                        books.filterKeys { it.substringBeforeLast('.') == title }
++                            .mapKeys { (book, _) -> "metadata.${book.substringAfterLast('.')}.lua" }
++                    },
++                )
++            }
+         }
+ 
+         val rootId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }
+@@ -1508,7 +1546,7 @@ class LocalLibraryRepository(
+         // Nothing came back and something refused: the folder did not
+         // open, which is not the same as it being empty.
+         if (!complete && found.isEmpty() && mobis.isEmpty()) return null
+-        return ScannedFolder(found, mobis, complete)
++        return ScannedFolder(found, mobis, sidecars, complete)
+     }
+ 
+     /**
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt
+index b6aecfd3..f2ecc14e 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt
+@@ -396,6 +396,8 @@ fun SettingsScreen(
+                     NearoSettingsEntry(Modifier.settingsAnchor(SettingsEntries.Nearo))
+                     RowDivider()
+                     LithiumImportEntry(Modifier.settingsAnchor(SettingsEntries.LithiumImport))
++                    RowDivider()
++                    KoreaderHighlightsEntry(Modifier.settingsAnchor(SettingsEntries.KoreaderHighlights))
+                 }
+ 
+                 SettingsGroup(stringResource(R.string.settings_intelligence)) {
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt
+index a2a85190..88afb572 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt
+@@ -98,6 +98,10 @@ object SettingsEntries {
+         "lithium_import", Route.Settings, R.string.lithium_import, R.string.lithium_import_detail,
+         R.string.settings_library,
+     )
++    val KoreaderHighlights = entry(
++        "koreader_highlights", Route.Settings, R.string.koreader_highlights, R.string.koreader_highlights_none,
++        R.string.settings_library,
++    )
+     val Translation = entry(
+         "translation", Route.Settings, R.string.translation_settings_title, section = R.string.settings_intelligence,
+     )

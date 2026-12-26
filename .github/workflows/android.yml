@@ -133,9 +133,11 @@ jobs:
   # newest 30 releases, so old app releases are removed.
   publish:
     needs: [build, test, smoke]
+    # A push whose last commit says [no release] is only tested.
     if: >-
-      startsWith(github.ref_name, 'claude/') ||
-      github.ref_name == github.event.repository.default_branch
+      !contains(github.event.head_commit.message, '[no release]') &&
+      (startsWith(github.ref_name, 'claude/') ||
+      github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
