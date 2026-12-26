@@ -1,0 +1,169 @@
+# Builds the Android reader in android/: Liseur at a pinned commit plus our changes.
+# A build that passes the tests and the emulator check is published as a
+# pre-release, so that Obtainium on the phone can update the app.
+name: Android reader
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GRADLE_FLAGS: --max-workers=2 -Pkotlin.daemon.jvmargs=-Xmx5120m --console=plain
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash android/tools/prepare.sh "$RUNNER_TEMP/liseur"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+      - name: Set up signing
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::error::ANDROID_KEYSTORE is not set, so the APK could not update an installed one."
+            exit 1
+          fi
+          umask 077
+          base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/reading.p12"
+          cat > "$RUNNER_TEMP/liseur/keystore.properties" <<EOF
+          storeFile=$RUNNER_TEMP/reading.p12
+          storePassword=$PASSWORD
+          keyAlias=reading
+          keyPassword=$PASSWORD
+          EOF
+      # The version must rise with every build, or an update is not offered. The
+      # run number restarts if this file is renamed: raise the 1000 then.
+      - run: echo "READING_BUILD=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+      - name: Build the APK
+        working-directory: ${{ runner.temp }}/liseur
+        run: |
+          ./gradlew assembleFossDevOptimized $GRADLE_FLAGS
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs app/build/outputs/apk/foss/devOptimized/*.apk
+      - uses: actions/upload-artifact@v5
+        with:
+          name: reading-apk
+          path: ${{ runner.temp }}/liseur/app/build/outputs/apk/foss/devOptimized/*.apk
+          if-no-files-found: error
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash android/tools/prepare.sh "$RUNNER_TEMP/liseur"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+      - name: Unit tests
+        working-directory: ${{ runner.temp }}/liseur
+        run: ./gradlew testFossDebugUnitTest --max-workers=1 -Pkotlin.daemon.jvmargs=-Xmx5120m --console=plain
+
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # The images without Google apps cannot run the ARM code of our APK.
+      IMAGE: system-images;android-34;google_apis;x86_64
+      # avdmanager and the emulator otherwise look for the AVD in different folders.
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: reading-apk
+          path: apk
+      - name: Start an emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n phone -d pixel_6 -k "$IMAGE"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
+          emulator=$!
+          adb="$ANDROID_HOME/platform-tools/adb"
+          for _ in $(seq 120); do
+            [ "$(timeout 10 "$adb" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && exit 0
+            kill -0 "$emulator" || break
+            sleep 5
+          done
+          cat emulator.log
+          exit 1
+      - name: Open a book and turn pages
+        run: |
+          set -o pipefail
+          check() { python3 android/tools/smoke_test.py apk/*.apk screenshots | tee smoke.log; }
+          check && exit 0
+          # On a new emulator Play services restarts itself once, and Android then
+          # ends every app that uses its fonts. Only that is worth a second try.
+          grep -q "reason=12 (DEPENDENCY DIED)" smoke.log || exit 1
+          echo "Play services ended the app. Trying again."
+          adb uninstall com.chmouel.liseur.reading
+          adb shell cmd connectivity airplane-mode disable
+          adb shell rm -rf /sdcard/AABooks
+          rm -rf screenshots
+          check
+      # Small copies in the log, for reviewers who cannot download artifacts.
+      - name: Print the screenshots
+        if: always()
+        run: |
+          pip install -q pillow
+          python3 android/tools/print_screenshots.py screenshots
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: screenshots
+          path: |
+            screenshots
+            emulator.log
+
+  # Releases here share the repository with the Obsidian plugin's, which BRAT
+  # installs. BRAT takes the highest version number among all releases, so app
+  # versions stay 0.0.x, below every plugin version. It also reads only the
+  # newest 30 releases, so old app releases are removed.
+  publish:
+    needs: [build, test, smoke]
+    if: >-
+      startsWith(github.ref_name, 'claude/') ||
+      github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: android-publish
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v5
+        with:
+          name: reading-apk
+          path: apk
+      - name: Publish the release
+        run: bash android/tools/publish.sh apk/*.apk "$((1000 + GITHUB_RUN_NUMBER))"

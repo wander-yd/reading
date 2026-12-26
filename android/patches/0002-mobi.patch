@@ -1,0 +1,1058 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 7badb90..ebaba09 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -105,6 +105,9 @@
+                 <category android:name="android.intent.category.DEFAULT" />
+                 <data android:scheme="content" android:mimeType="application/epub+zip" />
+                 <data android:scheme="file" android:mimeType="application/epub+zip" />
++                <data android:mimeType="application/x-mobipocket-ebook" />
++                <data android:mimeType="application/vnd.amazon.ebook" />
++                <data android:mimeType="application/vnd.amazon.mobi8-ebook" />
+             </intent-filter>
+         </activity>
+ 
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/MainActivity.kt b/app/src/main/kotlin/com/chmouel/liseur/MainActivity.kt
+index d43c755..38be46e 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/MainActivity.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/MainActivity.kt
+@@ -343,6 +343,14 @@ class MainActivity : ComponentActivity() {
+     }
+ }
+ 
++/** What "Add book" offers. Many file managers do not know a MOBI and call it a plain stream of bytes. */
++private val BOOK_MIME_TYPES = arrayOf(
++    "application/epub+zip",
++    "application/x-mobipocket-ebook",
++    "application/vnd.amazon.ebook",
++    "application/vnd.amazon.mobi8-ebook",
++    "application/octet-stream",
++)
+ private const val SOURCE_URL = "https://github.com/chmouel/liseur"
+ private const val SPONSOR_URL = "https://github.com/sponsors/chmouel"
+ 
+@@ -1642,6 +1650,17 @@ private fun LibraryRoute(
+         )
+     }
+ 
++    val unreadableMobi by viewModel.unreadableMobi.collectAsStateWithLifecycle()
++    unreadableMobi?.let { mobi ->
++        AlertDialog(
++            onDismissRequest = viewModel::dismissUnreadableMobi,
++            text = { Text(stringResource(if (mobi.isProtected) R.string.mobi_protected else R.string.mobi_unreadable)) },
++            confirmButton = {
++                TextButton(onClick = viewModel::dismissUnreadableMobi) { Text(stringResource(android.R.string.ok)) }
++            },
++        )
++    }
++
+     val alreadyShelved by viewModel.alreadyShelved.collectAsStateWithLifecycle()
+     alreadyShelved?.let { book ->
+         AlertDialog(
+@@ -1962,7 +1981,7 @@ private fun LibraryRoute(
+                 translateReady,
+             )
+         },
+-        onAddBook = { openBook.launchPicker(context, arrayOf("application/epub+zip")) },
++        onAddBook = { openBook.launchPicker(context, BOOK_MIME_TYPES) },
+         onAddFolder = { addFolder.launchPicker(context, null) },
+         onBookSelected = { book ->
+             book.openableUri()?.let {
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/calibre/BookDownloadRepository.kt b/app/src/main/kotlin/com/chmouel/liseur/data/calibre/BookDownloadRepository.kt
+index 7510336..b15e982 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/calibre/BookDownloadRepository.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/calibre/BookDownloadRepository.kt
+@@ -689,6 +689,11 @@ class BookDownloadRepository(
+      * folder, and it has to be added again.
+      */
+     suspend fun deleteLocalBook(book: Book): Boolean = withContext(Dispatchers.IO) {
++        if (book.convertedFromFolder) {
++            // The MOBI is not the app's to delete, and would be converted again.
++            bookDao.setHiddenAt(book.url, System.currentTimeMillis())
++            return@withContext true
++        }
+         val uri = book.openableUri()?.toUri() ?: return@withContext false
+         if (!deleteFile(uri)) return@withContext false
+         bookRemoval.deleteByUrls(listOf(book.url))
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/db/Book.kt b/app/src/main/kotlin/com/chmouel/liseur/data/db/Book.kt
+index 5cf95e5..3204817 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/db/Book.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/db/Book.kt
+@@ -261,6 +261,18 @@ data class Book(
+     /** Off the shelf, file and all its history kept. */
+     val hidden: Boolean get() = hiddenAt != null
+ 
++    /** Converted from a MOBI in a watched folder, which the app only reads. The file here is the conversion. */
++    val convertedFromFolder: Boolean get() = source != null && url.startsWith("file:")
++
++    /**
++     * Its file went from the watched folder and nowhere else has one. The row
++     * stays, off the shelf, so the book is as it was left if the file returns.
++     */
++    val fileMissing: Boolean
++        get() = source == null && localUri == null && downloadState == DownloadState.REMOTE &&
++            remoteUuid == null && browseServerId == null &&
++            (url.startsWith("content:") || url.startsWith("file:"))
++
+     val effectiveCoverPath: String? get() = if (coverOverridden) userCoverPath else coverPath
+ 
+     /**
+@@ -392,6 +404,10 @@ interface BookDao {
+     @Query("SELECT * FROM books WHERE url = :url")
+     suspend fun getByUrl(url: String): Book?
+ 
++    /** The book that is, or is read from, the file at [uri]. */
++    @Query("SELECT * FROM books WHERE url = :uri OR local_uri = :uri ORDER BY url = :uri DESC LIMIT 1")
++    suspend fun getByFile(uri: String): Book?
++
+     @Query("SELECT EXISTS(SELECT 1 FROM books WHERE url = :uri OR local_uri = :uri)")
+     suspend fun referencesFile(uri: String): Boolean
+ 
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncClient.kt b/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncClient.kt
+index 4ebe382..0038486 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncClient.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/kosync/KosyncClient.kt
+@@ -56,8 +56,8 @@ data class KosyncProgress(
+  * position (a CRe xpointer, a page number) that means nothing to Readium.
+  * On the way out it carries a CRe XPath derived from the stored exact
+  * anchor when there is one — the form KOReader needs to land on the right
+- * passage — and the percentage as a bare string otherwise, which is what
+- * liseur-sync answers with and every peer understands.
++ * passage — and is empty otherwise, for which KOReader goes by the
++ * percentage.
+  *
+  * Blocking I/O moves to [Dispatchers.IO] here, not in callers: the
+  * suspend signature is a promise that the thread is safe.
+@@ -160,7 +160,7 @@ class KosyncClient(
+         percentage: Double,
+         /**
+          * Where the reader is, for KOReader's engine: a CRe XPath when one
+-         * was derived, and null for the percentage as a bare string.
++         * was derived, and null to have KOReader go by the percentage.
+          */
+         progress: String?,
+         device: String,
+@@ -173,11 +173,11 @@ class KosyncClient(
+             val clamped = percentage.coerceIn(0.0, 1.0)
+             val body = JSONObject()
+                 .put("document", document)
+-                // The percentage said twice: once as the number the
+-                // protocol reads, once as the string a peer whose engine
+-                // has no anchor of its own can use.
+                 .put("percentage", clamped)
+-                .put("progress", progress ?: clamped.toString())
++                // KOReader opens the first page for a place it cannot follow,
++                // and a bare percentage is one. It goes by the percentage
++                // only when this is empty (KOReader #16611).
++                .put("progress", progress.orEmpty())
+                 .put("device", device)
+                 .put("device_id", deviceId)
+                 .put("timestamp", timestampMs / 1000)
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/BookBackupRepository.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/BookBackupRepository.kt
+index 124c886..cda7423 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/library/BookBackupRepository.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/BookBackupRepository.kt
+@@ -238,7 +238,7 @@ class BookBackupRepository(
+                     alreadyPresent += recordsForSha.size
+                     recordsForSha.forEach { aliases[it.bookId] = result.book.url }
+                 }
+-                ImportResult.Failed, ImportResult.WebPage -> {
++                ImportResult.Failed, ImportResult.WebPage, is ImportResult.UnreadableMobi -> {
+                     failures += recordsForSha.size
+                     // The plan already refused every other match for this book, so its data
+                     // stays under the archived URL instead of being re-matched by title.
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/BookFingerprintStore.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/BookFingerprintStore.kt
+index a9c1428..b6e1b68 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/library/BookFingerprintStore.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/BookFingerprintStore.kt
+@@ -7,6 +7,7 @@ import android.util.Log
+ import com.chmouel.liseur.data.db.Book
+ import com.chmouel.liseur.data.db.BookFingerprintRow
+ import com.chmouel.liseur.data.db.WorkIdentityDao
++import com.chmouel.liseur.data.mobi.MobiToEpub
+ import com.chmouel.liseur.domain.BookFingerprint
+ import com.chmouel.liseur.domain.BookFingerprints
+ import java.io.IOException
+@@ -93,7 +94,11 @@ class BookFingerprintStore(
+ 
+     private suspend fun read(url: String): BookFingerprint? = withContext(Dispatchers.IO) {
+         try {
+-            context.contentResolver.openInputStream(Uri.parse(url))?.use(BookFingerprints::of)
++            val resolver = context.contentResolver
++            val fingerprint = resolver.openInputStream(Uri.parse(url))?.use(BookFingerprints::of)
++            // A KOReader device has the MOBI this was converted from, and names the book by that.
++            val source = resolver.openInputStream(Uri.parse(url))?.use(MobiToEpub::sourcePartialMd5)
++            if (source == null) fingerprint else fingerprint?.copy(partialMd5 = source)
+         } catch (e: IOException) {
+             Log.i(TAG, "Could not read the file to fingerprint it", e)
+             null
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/BookRemoval.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/BookRemoval.kt
+index 2c38f8b..d6833c5 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/library/BookRemoval.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/BookRemoval.kt
+@@ -77,6 +77,41 @@ class BookRemoval(
+         if (removedSessions) onReadingHistoryRemoved()
+     }
+ 
++    /**
++     * Takes books off the shelf whose file is no longer in the watched folder,
++     * and keeps the reading, the marks and everything else on the row for when
++     * it returns. An entry with nothing on it goes, and one the reader already
++     * took off the shelf is left alone. Returns the books that were let go of.
++     */
++    suspend fun filesMissing(bookUrls: List<String>): List<String> {
++        if (bookUrls.isEmpty()) return emptyList()
++        val released = mutableListOf<String>()
++        var removedSessions = false
++        transaction {
++            val removable = mutableListOf<String>()
++            for (url in bookUrls) {
++                val book = bookDao.getByUrl(url)?.takeUnless { it.hidden } ?: continue
++                released += url
++                if (blank(book) && !book.hasMetadataOverride && untouched(url)) {
++                    removable += url
++                    continue
++                }
++                bookDao.setSource(url, null)
++                bookDao.setDownloadState(url, DownloadState.REMOTE, null)
++                forgetFile(url)
++                // One a server also has can still be downloaded.
++                if (book.remoteUuid == null) bookDao.setHiddenAt(url, System.currentTimeMillis())
++            }
++            if (removable.isNotEmpty()) removedSessions = forget(removable)
++        }
++        if (removedSessions) onReadingHistoryRemoved()
++        return released
++    }
++
++    /** Whether the book has a file of its own, which stays when its folder goes. */
++    private val Book.hasOwnCopy: Boolean
++        get() = localUri != null && localUri != documentUrl && !convertedFromFolder
++
+     /** Removes a watched folder and the books that only came from it. */
+     suspend fun deleteFolder(
+         folderDao: LibraryFolderDao,
+@@ -100,7 +135,7 @@ class BookRemoval(
+             // the file takes it back.
+             val homed = rehomed.filterValues { it != null }.keys
+             books
+-                .filter { (it.remoteUuid != null || it.localUri != null) && it.url !in homed }
++                .filter { (it.remoteUuid != null || it.hasOwnCopy) && it.url !in homed }
+                 .forEach { book ->
+                     // An uploaded local book keeps its stable URL and server
+                     // identity, and one with its own openable copy keeps
+@@ -110,7 +145,7 @@ class BookRemoval(
+                     // A copy the app can open on its own is not the
+                     // folder's to take away: only a book that was readable
+                     // *through* the folder loses its file along with it.
+-                    if (book.remoteUuid != null && book.localUri == null) {
++                    if (book.remoteUuid != null && !book.hasOwnCopy) {
+                         bookDao.setDownloadState(book.url, DownloadState.REMOTE, null)
+                         // What was read from that file, and its hash,
+                         // left with it.
+@@ -127,7 +162,7 @@ class BookRemoval(
+                     // deliberately leaves the download in place.
+                     .filter {
+                         it.remoteUuid == null &&
+-                            it.localUri == null &&
++                            !it.hasOwnCopy &&
+                             it.url !in rehomed.keys
+                     }
+                     .map { it.url },
+@@ -204,7 +239,8 @@ class BookRemoval(
+         transaction(block)
+     }
+ 
+-    private suspend fun forgetFile(bookUrl: String) {
++    /** Forgets what was read from the book's file, and its hash, because the file is another one now. */
++    suspend fun forgetFile(bookUrl: String) {
+         identityDao.forgetFingerprints(listOf(bookUrl))
+         identityDao.forgetBookAnnotationReconciliation(bookUrl)
+         metadataDao?.delete(bookUrl, MetadataSource.FILE.key)
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
+index 4e58b21..1c8cba5 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
+@@ -7,6 +7,8 @@ import android.graphics.BitmapFactory
+ import android.net.Uri
+ import com.chmouel.liseur.data.remote.BOOK_HEADER_BYTES
+ import com.chmouel.liseur.data.remote.isHtmlBookResponse
++import com.chmouel.liseur.data.mobi.MobiException
++import com.chmouel.liseur.data.mobi.MobiToEpub
+ import java.io.IOException
+ import okio.buffer
+ import okio.source
+@@ -31,6 +33,7 @@ import com.chmouel.liseur.domain.SeriesMetadata
+ import com.chmouel.liseur.domain.isSameWork
+ import com.chmouel.liseur.domain.workIdOf
+ import java.io.File
++import java.security.DigestOutputStream
+ import java.security.MessageDigest
+ import java.util.Locale
+ import kotlinx.coroutines.CoroutineScope
+@@ -77,10 +80,13 @@ sealed interface ImportResult {
+     /** The file could not be read as a book at all. */
+     data object Failed : ImportResult
+     data object WebPage : ImportResult
++
++    /** A MOBI that could not be turned into an EPUB, because of its DRM or because it is damaged. */
++    data class UnreadableMobi(val isProtected: Boolean) : ImportResult
+ }
+ 
+ /**
+- * Indexes EPUBs into the library: from SAF folders the user picked
++ * Indexes books into the library: from SAF folders the user picked
+  * (scanned recursively) and from individually opened files.
+  */
+ class LocalLibraryRepository(
+@@ -118,6 +124,11 @@ class LocalLibraryRepository(
+      */
+     private val importLock = Mutex()
+ 
++    /** One scan at a time converts, so that two do not convert the same files. */
++    private val conversionLock = Mutex()
++
++    private val watchedMobis by lazy { WatchedMobis(File(context.noBackupFilesDir, "watched-mobis.json")) }
++
+     /**
+      * Starts watching a folder.
+      *
+@@ -166,12 +177,15 @@ class LocalLibraryRepository(
+     suspend fun removeFolder(folder: LibraryFolder) = withContext(Dispatchers.IO) {
+         importLock.withLock {
+             val otherFolders = folderDao.getAll().filter { it.url != folder.url }
+-            val bookUrls = bookDao.booksForSource(folder.url).map { it.url }
++            val books = bookDao.booksForSource(folder.url)
++            val bookUrls = books.associate { it.documentUrl to it.url }
+             val survivors = otherFolders.map { it.url }
+-            val rehomedSources = folderHoldingDocuments(bookUrls, survivors)
++            val rehomedSources = folderHoldingDocuments(bookUrls.keys.toList(), survivors)
++                .mapKeys { bookUrls.getValue(it.key) }
+             // BookRemoval applies the source changes inside the same
+             // transaction that deletes the folder and the books it owns.
+             bookRemoval.deleteFolder(folderDao, folder.url, rehomedSources)
++            books.filter { it.convertedFromFolder }.forEach { dropUnusedConversion(it.openableUrl) }
+             // Inside the lock with the deletion, or adding this folder
+             // back meanwhile takes a fresh grant that this then releases,
+             // leaving a watched folder nothing may read.
+@@ -255,6 +269,7 @@ class LocalLibraryRepository(
+     suspend fun importBook(uri: Uri): ImportResult = importLock.withLock {
+         val url = uri.toAbsoluteUrl() ?: return@withLock ImportResult.Failed
+         if (isPickedWebPage(uri)) return@withLock ImportResult.WebPage
++        if (isMobi(uri)) return@withLock importMobi(uri)
+         alreadyShelved(url)?.let { book ->
+             val staleBinding = book.openableUrl != null && !isOpenableUriReadable(book.openableUri())
+             if (book.openableUrl == null || staleBinding) {
+@@ -546,7 +561,7 @@ class LocalLibraryRepository(
+ 
+         val shelf = bookDao.allOnce()
+         documentIdentity(urlText)?.let { identity ->
+-            shelf.firstOrNull { it.url != urlText && documentIdentity(it.url) == identity }
++            shelf.firstOrNull { it.url != urlText && documentIdentity(it.documentUrl) == identity }
+                 ?.let { return it }
+         }
+         return sameContentOnShelf(url, shelf)
+@@ -563,6 +578,22 @@ class LocalLibraryRepository(
+         return candidates.firstOrNull { fingerprints.of(it)?.sha256 == sha256 }
+     }
+ 
++    /** The title and author a file gives itself, as [indexBook] records them. */
++    private suspend fun labelsOfFile(url: AbsoluteUrl): Pair<String?, String?>? {
++        val asset = assetRetriever.retrieve(url).getOrElse { return null }
++        val publication = publicationOpener.open(asset, allowUserInteraction = false)
++            .getOrElse {
++                asset.close()
++                return null
++            }
++        return try {
++            val authors = primaryEpubAuthors(publication) ?: publication.metadata.authors.map { it.name }
++            publication.metadata.title to authors.joinToString(", ").ifBlank { null }
++        } finally {
++            publication.close()
++        }
++    }
++
+     /** What work a file holds, without shelving it. */
+     private suspend fun workIdOfFile(url: AbsoluteUrl): String? {
+         val asset = assetRetriever.retrieve(url).getOrElse { return null }
+@@ -603,6 +634,13 @@ class LocalLibraryRepository(
+      */
+     suspend fun importExternalBook(uri: Uri): Book? = importLock.withLock {
+         val incoming = uri.toAbsoluteUrl() ?: return@withLock null
++        if (isMobi(uri)) {
++            return@withLock when (val result = importMobi(uri)) {
++                is ImportResult.Added -> result.book
++                is ImportResult.AlreadyShelved -> result.book
++                else -> null
++            }
++        }
+         // A book arriving from a file manager is very often one the
+         // library already has under the spelling a folder scan gave it,
+         // so ask what the file is and not only what it is called.
+@@ -720,6 +758,66 @@ class LocalLibraryRepository(
+         }
+     }
+ 
++    private suspend fun isMobi(uri: Uri): Boolean = withContext(Dispatchers.IO) {
++        try {
++            context.contentResolver.openInputStream(uri)?.use(MobiToEpub::isMobi) ?: false
++        } catch (_: IOException) {
++            false
++        } catch (_: SecurityException) {
++            false
++        }
++    }
++
++    /**
++     * Shelves a MOBI as the EPUB it converts to. The conversion is stored
++     * under the digest of its bytes, and the same MOBI always converts to the
++     * same bytes, so picking it again finds the book already there.
++     *
++     * The caller holds [importLock].
++     */
++    private suspend fun importMobi(uri: Uri): ImportResult {
++        val url = try {
++            convertIntoLibrary(uri)
++        } catch (e: MobiException) {
++            Log.w(TAG, "Could not convert $uri", e)
++            return ImportResult.UnreadableMobi(e.isProtected)
++        } catch (e: IOException) {
++            Log.w(TAG, "Could not convert $uri", e)
++            return ImportResult.Failed
++        } ?: return ImportResult.Failed
++        bookDao.getByFile(url.toString())?.let { book ->
++            if (!book.fileMissing) {
++                dropUnusedConversion(url.toString())
++                return shelveAgainOrReport(book)
++            }
++            bringBack(book, source = null)
++            readFileMetadata(book.url, url)
++            return ImportResult.Added(bookDao.getByUrl(book.url) ?: book)
++        }
++        indexBook(url, source = null)?.let { return ImportResult.Added(it) }
++        dropCopiedFile(url)
++        return ImportResult.UnreadableMobi(isProtected = false)
++    }
++
++    private suspend fun convertIntoLibrary(uri: Uri): AbsoluteUrl? = withContext(Dispatchers.IO) {
++        val dir = File(context.filesDir, "books").apply { mkdirs() }
++        val mobi = File.createTempFile("import", ".mobi", context.cacheDir)
++        val spool = File.createTempFile("import", ".part", dir)
++        try {
++            context.contentResolver.openInputStream(uri)?.use { input ->
++                mobi.outputStream().use { input.copyTo(it) }
++            } ?: return@withContext null
++            val digest = MessageDigest.getInstance("SHA-256")
++            DigestOutputStream(spool.outputStream().buffered(), digest).use { MobiToEpub.convert(mobi, it) }
++            val target = File(dir, importedFileName(digest.digest()))
++            if (!target.exists() && !spool.renameTo(target)) throw IOException("Could not put the converted book at $target")
++            Uri.fromFile(target).toAbsoluteUrl()
++        } finally {
++            mobi.delete()
++            spool.delete()
++        }
++    }
++
+     /**
+      * Removes a file that [copyIntoLibrary] made and nothing came to
+      * reference. Only a `file:` URL in the app's own storage qualifies.
+@@ -854,6 +952,7 @@ class LocalLibraryRepository(
+                 // stale row, and [readopt] takes it back the moment a
+                 // scan actually finds the file.
+                 sameProvider(bookUrl, unreadable).isNotEmpty() -> held[bookUrl] = null
++                unreadable.isNotEmpty() && watchedMobis.documentsOf(bookUrl).isNotEmpty() -> held[bookUrl] = null
+             }
+         }
+         return held
+@@ -882,6 +981,8 @@ class LocalLibraryRepository(
+     @RequiresApi(Build.VERSION_CODES.Q)
+     private fun askProvider(bookUrl: String, folderUrls: List<String>): Containment {
+         val resolver = context.contentResolver
++        // The book of a MOBI is a file here. Walking the trees finds the MOBI.
++        if (watchedMobis.documentsOf(bookUrl).isNotEmpty()) return Containment(null, folderUrls)
+         // No id to ask about is not an answer either: every tree of this
+         // book's provider stays open, to be walked rather than written off.
+         val docId = documentId(bookUrl)
+@@ -915,18 +1016,19 @@ class LocalLibraryRepository(
+         bookUrls: List<String>,
+         folderUrls: List<String>,
+     ): Pair<Map<String, String>, List<String>> {
+-        val booksByIdentity = bookUrls.mapNotNull { bookUrl ->
+-            documentIdentity(bookUrl)?.let { it to bookUrl }
++        val booksByIdentity = bookUrls.flatMap { bookUrl ->
++            val identities = documentIdentity(bookUrl)?.let(::listOf) ?: watchedMobis.documentsOf(bookUrl)
++            identities.map { it to bookUrl }
+         }.groupBy({ it.first }, { it.second })
+         val held = mutableMapOf<String, String>()
+         val unreadable = mutableListOf<String>()
+         for (folderUrl in folderUrls) {
+-            val scanned = findEpubs(Uri.parse(folderUrl))
++            val scanned = findBooks(Uri.parse(folderUrl))
+             // What the walk did find still counts; only its silences are
+             // untrustworthy, so a partial listing is used *and* fallen
+             // back over for the books it never mentioned.
+             if (scanned == null || !scanned.complete) unreadable += folderUrl
+-            for (file in scanned?.files.orEmpty()) {
++            for (file in scanned?.let { it.files + it.mobis }.orEmpty()) {
+                 val foundUrl = file.uri.toAbsoluteUrl()?.toString() ?: continue
+                 val identity = documentIdentity(foundUrl) ?: continue
+                 for (bookUrl in booksByIdentity[identity].orEmpty()) {
+@@ -943,28 +1045,153 @@ class LocalLibraryRepository(
+     }
+ 
+     private suspend fun scanFolder(treeUri: Uri) = withContext(Dispatchers.IO) {
+-        val scanned = findEpubs(treeUri) ?: return@withContext
++        val scanned = findBooks(treeUri) ?: return@withContext
+         importLock.withLock {
+             // Walking the folder takes long enough for it to have been
+             // removed in the meantime, and shelving the walk's results
+             // then would file books under a folder nothing watches any
+             // more: never scanned again, and never pruned.
+-            if (folderDao.getAll().none { it.url == treeUri.toString() }) return@withLock
++            if (!isWatched(treeUri)) return@withLock
+             shelve(treeUri, scanned.files, prune = scanned.complete)
+         }
++        conversionLock.withLock { shelveMobis(treeUri, scanned) }
+     }
+ 
+-    private suspend fun shelve(treeUri: Uri, found: List<ScannedEpub>, prune: Boolean) {
+-        val knownUrls = bookDao.booksForSource(treeUri.toString())
+-            .mapTo(mutableSetOf()) { it.url }
++    private suspend fun isWatched(treeUri: Uri): Boolean = folderDao.getAll().any { it.url == treeUri.toString() }
++
++    /**
++     * Shelves the MOBIs of a folder as the EPUBs they convert to. The folder is
++     * only read: the conversions live in the app's own storage, and the book's
++     * URL is that of the first one. So a MOBI moved within the folders, or also
++     * added by hand, is still the same book.
++     *
++     * Converting takes a while, so the lock is only held to shelve each result.
++     */
++    private suspend fun shelveMobis(treeUri: Uri, scanned: ScannedFolder) {
++        // Only a book that was here before the walk's files are gone through
++        // can be missing: another scan may shelve a newer one meanwhile.
++        val before = bookDao.booksForSource(treeUri.toString()).filter { it.convertedFromFolder }.map { it.url }
++        val shelved = mutableSetOf<String>()
++        var complete = scanned.complete
++        for (mobi in scanned.mobis) {
++            currentCoroutineContext().ensureActive()
++            val document = documentIdentity(mobi.uri.toString()) ?: continue
++            val known = watchedMobis[document]
++            if (known != null && known.modifiedAt == mobi.modifiedAt && known.sizeBytes == mobi.sizeBytes) {
++                if (known.bookUrl == null) continue
++                val book = bookDao.getByUrl(known.bookUrl)
++                if (book != null && isOpenableUriReadable(book.openableUrl)) {
++                    shelved += book.url
++                    continue
++                }
++            }
++            val epub = try {
++                convertIntoLibrary(mobi.uri)
++            } catch (e: MobiException) {
++                Log.w(TAG, "Could not convert ${mobi.uri}", e)
++                // Not tried again until the file changes. A book it held before stays.
++                val kept = known?.bookUrl?.takeIf { bookDao.getByUrl(it)?.openableUrl != null }
++                kept?.let { shelved += it }
++                watchedMobis[document] = WatchedMobi(kept, mobi.modifiedAt, mobi.sizeBytes)
++                continue
++            } catch (e: IOException) {
++                Log.w(TAG, "Could not read ${mobi.uri}", e)
++                null
++            } catch (e: SecurityException) {
++                Log.w(TAG, "Not allowed to read ${mobi.uri}", e)
++                null
++            }
++            if (epub == null) {
++                // Not read is not gone.
++                complete = false
++                continue
++            }
++            importLock.withLock {
++                if (!isWatched(treeUri)) {
++                    dropUnusedConversion(epub.toString())
++                    return
++                }
++                val bookUrl = shelveMobi(treeUri, mobi, epub, known?.bookUrl)
++                if (bookUrl != null) shelved += bookUrl
++                watchedMobis[document] = WatchedMobi(bookUrl, mobi.modifiedAt, mobi.sizeBytes)
++            }
++        }
++        if (!complete) return
++        importLock.withLock {
++            val missing = bookDao.booksForSource(treeUri.toString())
++                .filter { it.convertedFromFolder && it.url in before && it.url !in shelved }
++            val released = bookRemoval.filesMissing(missing.map { it.url })
++            missing.filter { it.url in released }.forEach { dropUnusedConversion(it.openableUrl) }
++        }
++    }
++
++    /** Files [epub] under the book it belongs to and returns that book's URL, or null when it will not open. */
++    private suspend fun shelveMobi(treeUri: Uri, mobi: ScannedBook, epub: AbsoluteUrl, previousUrl: String?): String? {
++        val previous = previousUrl?.let { bookDao.getByUrl(it) }
++        val book = bookDao.getByFile(epub.toString())
++        // Unless it is this file's own book, now back at an earlier version.
++        val reverted = book != null && book.url == previousUrl && book.openableUrl != null &&
++            book.openableUrl != epub.toString()
++        if (book != null && !reverted) {
++            if (book.source == null && book.openableUrl == null) {
++                bringBack(book, treeUri.toString())
++                readFileMetadata(book.url, epub)
++            }
++            dropUnusedConversion(epub.toString())
++            return book.url
++        }
++        // A new version of the MOBI has another identifier, so it is the same
++        // book when it is in the same place with the same title and author.
++        if (previous != null && labelsOfFile(epub) == (previous.fileTitle to previous.fileAuthor)) {
++            val source = if (previous.fileMissing) treeUri.toString() else previous.source
++            bookRemoval.forgetFile(previous.url)
++            val replaced = reindexBook(
++                openableUrl = epub,
++                bookUrl = previous.url,
++                modifiedAt = mobi.modifiedAt,
++                previousWorkId = null,
++                previousAuthor = previous.author,
++                previousIdentityAuthor = previous.identityAuthor,
++                adopt = epub,
++                replaceStaleBinding = true,
++            )
++            if (replaced) {
++                bookDao.setSource(previous.url, source)
++                if (previous.fileMissing) unhide(previous.url)
++                dropUnusedConversion(previous.openableUrl)
++                return previous.url
++            }
++        }
++        indexBook(epub, source = treeUri.toString(), modifiedAt = mobi.modifiedAt)?.let { return it.url }
++        dropUnusedConversion(epub.toString())
++        return null
++    }
++
++    /** Deletes a converted book in the app's own storage that no entry opens any more. */
++    private suspend fun dropUnusedConversion(url: String?) {
++        if (url == null || !url.startsWith("file:")) return
++        if (bookDao.allOnce().none { it.openableUrl == url }) AbsoluteUrl(url)?.let(::dropCopiedFile)
++    }
++
++    /** Puts a book whose file was missing back on the shelf. */
++    private suspend fun bringBack(book: Book, source: String?) {
++        bookDao.setSource(book.url, source)
++        bookDao.setDownloadState(book.url, DownloadState.DOWNLOADED, null)
++        if (book.fileMissing) unhide(book.url)
++    }
++
++    private suspend fun shelve(treeUri: Uri, found: List<ScannedBook>, prune: Boolean) {
++        val folderBooks = bookDao.booksForSource(treeUri.toString()).filterNot { it.convertedFromFolder }
+         // Everything on the shelf, read once. Looking each file up as it
+         // was met meant a query per book per scan, on every cold start.
+         val shelf = bookDao.allOnce()
+-        val knownBooks = shelf.associateBy { it.url }
++        val knownBooks = shelf.associateBy { it.documentUrl }
++        val takenUrls = shelf.mapTo(mutableSetOf()) { it.url }
+         // The same file under its other spelling: what a duplicate entry
+         // made by an older version looks like.
+-        val byIdentity = shelf.groupBy { documentIdentity(it.url) }
++        val byIdentity = shelf.groupBy { documentIdentity(it.documentUrl) }
+         val foundUrls = mutableSetOf<String>()
++        val newFiles = mutableListOf<Pair<AbsoluteUrl, ScannedBook>>()
+         val duplicates = mutableListOf<String>()
+ 
+         for (file in found) {
+@@ -975,15 +1202,15 @@ class LocalLibraryRepository(
+             }
+             val urlText = url.toString()
+             val identity = documentIdentity(urlText)
+-            foundUrls += urlText
+             val aliases = identity
+-                ?.let { id -> byIdentity[id].orEmpty().filter { it.url != urlText } }
++                ?.let { id -> byIdentity[id].orEmpty().filter { it.documentUrl != urlText } }
+                 .orEmpty()
+             // A row under the file's other spelling must survive this
+             // scan whatever its source says, or adopting it below would
+             // hand the book to a row that the pruning then deletes.
+             aliases.forEach { foundUrls += it.url }
+             val existing = knownBooks[urlText]
++            existing?.let { foundUrls += it.url }
+             when {
+                 existing != null -> {
+                     // Any other spelling of a file the shelf already has
+@@ -1004,7 +1231,7 @@ class LocalLibraryRepository(
+                     if (file.modifiedAt != null && existing.fileModifiedAt != file.modifiedAt) {
+                         reindexBook(
+                             openableUrl = url,
+-                            bookUrl = url.toString(),
++                            bookUrl = existing.url,
+                             modifiedAt = file.modifiedAt,
+                             previousWorkId = existing.workId,
+                             previousAuthor = existing.author,
+@@ -1015,7 +1242,7 @@ class LocalLibraryRepository(
+                         // Removing the folder dropped what the file said
+                         // about itself. The same file is back, so read it
+                         // now rather than on the next launch.
+-                        readFileMetadata(urlText, url, file.sizeBytes)
++                        readFileMetadata(existing.url, url, file.sizeBytes)
+                     }
+                 }
+                 // The file is on the shelf already, under the name the
+@@ -1062,20 +1289,54 @@ class LocalLibraryRepository(
+                         readFileMetadata(alias.url, url, file.sizeBytes)
+                     }
+                 }
+-                else -> indexBook(url, source = treeUri.toString(), file.modifiedAt, file.sizeBytes)
++                // The entry of a book that has moved on still has this URL.
++                urlText in takenUrls -> Log.w(TAG, "Skipping $urlText: the book that was here moved")
++                else -> newFiles += url to file
+             }
+         }
+ 
+-        bookRemoval.deleteByUrls(
+-            // Only what the walk could actually account for. A directory
+-            // that refused to be read leaves its books unseen, and
+-            // deleting a book because a folder would not say it is still
+-            // there is the whole mistake this scan must not make.
+-            if (prune) (knownUrls - foundUrls).toList() else emptyList(),
+-        )
++        // Only what the walk could actually account for. A directory
++        // that refused to be read leaves its books unseen, and letting go
++        // of a book because a folder would not say it is still there is
++        // the whole mistake this scan must not make.
++        val missing = if (prune) folderBooks.filter { it.url !in foundUrls } else emptyList()
++        val lost = (missing + shelf.filter { it.fileMissing }).toMutableList()
++        for ((url, file) in newFiles) {
++            val workId = if (lost.isEmpty()) null else workIdOfFile(url)
++            val moved = workId?.let { id -> lost.firstOrNull { it.workId == id } }
++            if (moved == null) {
++                indexBook(url, source = treeUri.toString(), file.modifiedAt, file.sizeBytes)
++            } else {
++                lost -= moved
++                foundUrls += moved.url
++                followMove(moved, url, file, treeUri)
++            }
++        }
++
++        bookRemoval.filesMissing(missing.map { it.url }.filter { it !in foundUrls })
+         bookRemoval.dropUntouchedDuplicates(duplicates)
+     }
+ 
++    /** Reads [book] from where its file is now. Its URL stays, and with it the reading and the marks. */
++    private suspend fun followMove(book: Book, url: AbsoluteUrl, file: ScannedBook, treeUri: Uri) {
++        bookDao.setSource(book.url, treeUri.toString())
++        bookDao.setDownloadState(book.url, DownloadState.DOWNLOADED, url.toString())
++        if (book.fileMissing) unhide(book.url)
++        if (file.modifiedAt != book.fileModifiedAt) {
++            reindexBook(
++                openableUrl = url,
++                bookUrl = book.url,
++                modifiedAt = file.modifiedAt,
++                previousWorkId = book.workId,
++                previousAuthor = book.author,
++                previousIdentityAuthor = book.identityAuthor,
++                sizeBytes = file.sizeBytes,
++            )
++        } else {
++            readFileMetadata(book.url, url, file.sizeBytes)
++        }
++    }
++
+     /**
+      * Puts a row that a folder removal orphaned back under this folder.
+      *
+@@ -1091,22 +1352,23 @@ class LocalLibraryRepository(
+         // another watched folder stays with it, and a download the reader
+         // removed by hand stays removed.
+         if (existing.source != null) return
++        if (existing.fileMissing) return bringBack(existing, treeUri.toString())
+         bookDao.setSource(existing.url, treeUri.toString())
+         if (existing.localUri == null && existing.downloadState != DownloadState.DOWNLOADED) {
+             bookDao.setDownloadState(existing.url, DownloadState.DOWNLOADED, null)
+         }
+     }
+ 
+-    private class ScannedEpub(val uri: Uri, val modifiedAt: Long?, val sizeBytes: Long?)
++    private class ScannedBook(val uri: Uri, val modifiedAt: Long?, val sizeBytes: Long?)
+ 
+     /**
+-     * A folder's EPUBs, and whether the walk reached all of it.
++     * A folder's EPUBs and MOBIs, and whether the walk reached all of it.
+      *
+      * [complete] is false when a directory inside the tree would not be
+      * queried. The files are still the files; only the *absence* of a
+      * file becomes unsafe to act on.
+      */
+-    private class ScannedFolder(val files: List<ScannedEpub>, val complete: Boolean)
++    private class ScannedFolder(val files: List<ScannedBook>, val mobis: List<ScannedBook>, val complete: Boolean)
+ 
+     /**
+      * Walks a folder with one query per directory, or null when the
+@@ -1130,7 +1392,7 @@ class LocalLibraryRepository(
+      * arrives while the provider is still fetching is the other, and a
+      * cloud provider's first answer routinely is one.
+      */
+-    private fun findEpubs(treeUri: Uri): ScannedFolder? {
++    private fun findBooks(treeUri: Uri): ScannedFolder? {
+         val projection = arrayOf(
+             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+@@ -1138,7 +1400,8 @@ class LocalLibraryRepository(
+             DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+             DocumentsContract.Document.COLUMN_SIZE,
+         )
+-        val found = mutableListOf<ScannedEpub>()
++        val found = mutableListOf<ScannedBook>()
++        val mobis = mutableListOf<ScannedBook>()
+         var complete = true
+ 
+         fun walk(documentId: String) {
+@@ -1188,16 +1451,19 @@ class LocalLibraryRepository(
+                     val id = it.getString(idCol) ?: continue
+                     val name = if (nameCol >= 0) it.getString(nameCol).orEmpty() else ""
+                     val mime = if (mimeCol >= 0) it.getString(mimeCol) else null
++                    val isMobi = mime in MOBI_MIME_TYPES || name.substringAfterLast('.').lowercase(Locale.ROOT) in MOBI_EXTENSIONS
+                     when {
+-                        mime == DocumentsContract.Document.MIME_TYPE_DIR -> walk(id)
+-                        mime == "application/epub+zip" ||
++                        // Syncthing keeps the old versions of files here.
++                        mime == DocumentsContract.Document.MIME_TYPE_DIR -> if (name != ".stversions") walk(id)
++                        isMobi || mime == "application/epub+zip" ||
+                             name.endsWith(".epub", ignoreCase = true) -> {
+                             val modifiedAt = (
+                                 if (modifiedCol < 0 || it.isNull(modifiedCol)) 0L else it.getLong(modifiedCol)
+                                 ).takeIf { at -> at > 0 }
+                             val sizeBytes =
+                                 if (sizeCol < 0 || it.isNull(sizeCol)) null else it.getLong(sizeCol)
+-                            found += ScannedEpub(
++                            val books = if (isMobi) mobis else found
++                            books += ScannedBook(
+                                 DocumentsContract.buildDocumentUriUsingTree(treeUri, id),
+                                 modifiedAt,
+                                 sizeBytes,
+@@ -1212,11 +1478,11 @@ class LocalLibraryRepository(
+             .onFailure { Log.w(TAG, "Could not resolve tree document id for $treeUri", it) }
+             .getOrNull() ?: return null
+         walk(rootId)
+-        Log.i(TAG, "Scanned folder $treeUri: ${found.size} EPUBs (complete=$complete)")
++        Log.i(TAG, "Scanned folder $treeUri: ${found.size} EPUBs, ${mobis.size} MOBIs (complete=$complete)")
+         // Nothing came back and something refused: the folder did not
+         // open, which is not the same as it being empty.
+-        if (!complete && found.isEmpty()) return null
+-        return ScannedFolder(found, complete)
++        if (!complete && found.isEmpty() && mobis.isEmpty()) return null
++        return ScannedFolder(found, mobis, complete)
+     }
+ 
+     /**
+@@ -1810,6 +2076,13 @@ class LocalLibraryRepository(
+     private companion object {
+         const val TAG = "local-library"
+ 
++        val MOBI_EXTENSIONS = setOf("mobi", "azw", "azw3")
++        val MOBI_MIME_TYPES = setOf(
++            "application/x-mobipocket-ebook",
++            "application/vnd.amazon.ebook",
++            "application/vnd.amazon.mobi8-ebook",
++        )
++
+         /** How many books to claim from the database at a time. */
+         const val BACKFILL_BATCH = 32
+ 
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/OpenableUri.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/OpenableUri.kt
+index e4d82a7..99578da 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/library/OpenableUri.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/OpenableUri.kt
+@@ -22,10 +22,18 @@ import com.chmouel.liseur.data.db.Book
+  */
+ fun Book.openableUri(): String? {
+     val openable = openableUrl ?: return null
+-    if (localUri != null) return openable
++    if (localUri != null && localUri != documentUrl) return openable
+     val tree = source ?: return openable
+-    val docId = documentId(url) ?: return openable
++    val docId = documentId(documentUrl) ?: return openable
+     return runCatching {
+         DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), docId).toString()
+     }.getOrDefault(openable)
+ }
++
++/**
++ * The document a scan last found the book at. It is [Book.url], unless the
++ * file has moved within the watched folders since the book was shelved.
++ */
++internal val Book.documentUrl: String
++    get() = localUri?.takeIf { it.startsWith("content:") && it.substringAfter("://").substringAfter('/').startsWith("tree/") }
++        ?: url
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/library/BookActionLayout.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/library/BookActionLayout.kt
+index 4d8559a..fc911ff 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/library/BookActionLayout.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/library/BookActionLayout.kt
+@@ -46,6 +46,8 @@ internal data class BookActionState(
+     val serverDeleteNeedsReconnect: Boolean = false,
+     val browsingServer: Boolean = false,
+     val showSeriesAction: Boolean = false,
++    /** The file is in a folder the app only reads, so it cannot be deleted from here. */
++    val fileIsReadOnly: Boolean = false,
+ )
+ 
+ internal data class BookActionSection(
+@@ -110,7 +112,7 @@ internal fun bookActionLayout(state: BookActionState): BookActionLayout {
+             // remove-copy while downloading is still active
+             BookAction.RemoveCopy.takeIf { state.downloadedCopy && state.canRemoveCopy && !state.downloading },
+             BookAction.RemoveFromLibrary.takeIf { state.inLibrary },
+-            BookAction.DeleteFile.takeIf { !state.onServer },
++            BookAction.DeleteFile.takeIf { !state.onServer && !state.fileIsReadOnly },
+         )
+ 
+     val serverRemoval =
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/library/LibraryScreen.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/library/LibraryScreen.kt
+index 4ac7f43..2ff756a 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/library/LibraryScreen.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/library/LibraryScreen.kt
+@@ -1759,6 +1759,7 @@ internal fun BookActionsSheet(
+         serverDeleteNeedsReconnect = serverDeleteNeedsReconnect,
+         browsingServer = book.browseServerId != null,
+         showSeriesAction = onEditSeries != null,
++        fileIsReadOnly = book.convertedFromFolder,
+     )
+     val layout = bookActionLayout(actionState)
+     var managing by remember(book.url) { mutableStateOf(false) }
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/library/LibraryViewModel.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/library/LibraryViewModel.kt
+index fdf4d2f..69c29e4 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/library/LibraryViewModel.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/library/LibraryViewModel.kt
+@@ -778,10 +778,14 @@ class LibraryViewModel(
+     private val _pickedWebPage = MutableStateFlow(false)
+     val pickedWebPage = _pickedWebPage.asStateFlow()
+ 
++    private val _unreadableMobi = MutableStateFlow<ImportResult.UnreadableMobi?>(null)
++    val unreadableMobi = _unreadableMobi.asStateFlow()
++
+     fun dismissBrowserDownload() {
+         _browserDownloads.update { it.drop(1) }
+     }
+     fun dismissPickedWebPage() { _pickedWebPage.value = false }
++    fun dismissUnreadableMobi() { _unreadableMobi.value = null }
+ 
+     // Drops rather than waits. The one collector shows a snackbar, and
+     // showSnackbar() does not return until that snackbar is dismissed,
+@@ -2154,6 +2158,8 @@ class LibraryViewModel(
+                 }
+ 
+                 ImportResult.WebPage -> _pickedWebPage.value = true
++
++                is ImportResult.UnreadableMobi -> _unreadableMobi.value = result
+             }
+         }
+     }
+@@ -2198,7 +2204,7 @@ class LibraryViewModel(
+                     }
+                     is ImportResult.Added -> result.book
+                     is ImportResult.AlreadyShelved -> result.book
+-                    ImportResult.Failed, ImportResult.WebPage -> null
++                    ImportResult.Failed, ImportResult.WebPage, is ImportResult.UnreadableMobi -> null
+                 }
+                 val openable = book?.openableUri()
+                 if (openable != null) {
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/HiddenBooksScreen.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/HiddenBooksScreen.kt
+index 68b2ed5..ea69047 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/HiddenBooksScreen.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/HiddenBooksScreen.kt
+@@ -79,10 +79,18 @@ fun HiddenBooksScreen(
+                             if (index > 0) RowDivider()
+                             ListItem(
+                                 headlineContent = { Text(book.title) },
+-                                supportingContent = book.author?.let { { Text(it) } },
+-                                trailingContent = {
+-                                    TextButton(onClick = { onUnhide(book) }) {
+-                                        Text(stringResource(R.string.hidden_books_put_back))
++                                supportingContent = if (book.fileMissing) {
++                                    { Text(stringResource(R.string.hidden_book_file_missing)) }
++                                } else {
++                                    book.author?.let { { Text(it) } }
++                                },
++                                trailingContent = if (book.fileMissing) {
++                                    null
++                                } else {
++                                    {
++                                        TextButton(onClick = { onUnhide(book) }) {
++                                            Text(stringResource(R.string.hidden_books_put_back))
++                                        }
+                                     }
+                                 },
+                                 colors = ListItemDefaults.colors(
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 6ef828e..05d2cdd 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -17,7 +17,7 @@
+     <string name="add_book">Add a book</string>
+     <string name="add_folder">Add a folder</string>
+     <string name="add_books">Add books</string>
+-    <string name="add_folder_hint">Pick a folder of EPUBs. Liseur adds new books that appear in it.</string>
++    <string name="add_folder_hint">Pick a folder of EPUB or MOBI books. Liseur adds new books that appear in it.</string>
+     <string name="library_folders">Watched folders</string>
+     <string name="library_folders_empty">No folders are being watched.</string>
+     <plurals name="library_folders_count">
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/kosync/KosyncClientTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/kosync/KosyncClientTest.kt
+index d5fdab7..13fbfaf 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/data/kosync/KosyncClientTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/data/kosync/KosyncClientTest.kt
+@@ -66,10 +66,10 @@ class KosyncClientTest {
+     }
+ 
+     @Test
+-    fun `without one the percentage is the progress string`() = runTest {
++    fun `without one the progress string is empty, so KOReader goes by the percentage`() = runTest {
+         val sent = put(progress = null)
+ 
+-        assertEquals("0.4", sent.getString("progress"))
++        assertEquals("", sent.getString("progress"))
+         assertEquals(0.4, sent.getDouble("percentage"), 0.0)
+     }
+ 
+@@ -77,7 +77,6 @@ class KosyncClientTest {
+     fun `the percentage sent as a number is clamped`() = runTest {
+         val sent = put(progress = null, percentage = 1.4)
+ 
+-        assertEquals("1.0", sent.getString("progress"))
+         assertEquals(1.0, sent.getDouble("percentage"), 0.0)
+     }
+ 
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/kosync/KosyncPositionSyncTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/kosync/KosyncPositionSyncTest.kt
+index a04d17e..f3fc04a 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/data/kosync/KosyncPositionSyncTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/data/kosync/KosyncPositionSyncTest.kt
+@@ -356,7 +356,7 @@ class KosyncPositionSyncTest {
+         val document = requests().first().target.substringAfterLast("/")
+         assertEquals(document, sent.getString("document"))
+         assertEquals(0.4, sent.getDouble("percentage"), 0.0)
+-        assertEquals("0.4", sent.getString("progress"))
++        assertEquals("", sent.getString("progress"))
+         assertEquals(NOW / 1000, sent.getLong("timestamp"))
+         assertEquals("Test Phone", sent.getString("device"))
+         assertEquals("dev-1", sent.getString("device_id"))
+@@ -381,7 +381,7 @@ class KosyncPositionSyncTest {
+     }
+ 
+     @Test
+-    fun `a book with no exact place keeps the percentage`() = runTest {
++    fun `a book with no exact place leaves KOReader the percentage`() = runTest {
+         pair()
+         db.bookDao().upsert(book())
+         record(progression = 0.4)
+@@ -390,7 +390,7 @@ class KosyncPositionSyncTest {
+ 
+         assertEquals(SyncOutcome.Success, sync().syncAll(null))
+ 
+-        assertEquals("0.4", JSONObject(requests().last().body!!.utf8()).getString("progress"))
++        assertEquals("", JSONObject(requests().last().body!!.utf8()).getString("progress"))
+     }
+ 
+     /**
+@@ -408,7 +408,7 @@ class KosyncPositionSyncTest {
+         val pointers = KosyncPointerSource { _, _, _ -> throw IllegalStateException("boom") }
+ 
+         assertEquals(SyncOutcome.Success, sync(pointers = pointers).syncAll(null))
+-        assertEquals("0.4", JSONObject(requests().last().body!!.utf8()).getString("progress"))
++        assertEquals("", JSONObject(requests().last().body!!.utf8()).getString("progress"))
+     }
+ 
+     /**

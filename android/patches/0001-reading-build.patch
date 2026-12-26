@@ -1,0 +1,587 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index da84d0d..778b270 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -105,8 +105,8 @@ android {
+         // able to reach it.
+         create("dev") {
+             initWith(getByName("debug"))
+-            applicationIdSuffix = ".dev"
+-            versionNameSuffix = "-dev"
++            applicationIdSuffix = ".reading"
++            versionNameSuffix = "-reading.4"
+             isMinifyEnabled = false
+             // Physical 64-bit ARM phones only; dropping the other ABIs trims ~45 MB from the Play APK.
+             ndk {
+@@ -118,7 +118,14 @@ android {
+         // APK is ~25 MB for fast transfer over slow links.
+         create("devOptimized") {
+             initWith(getByName("dev"))
++            // Page turns are judged on this build, and a debuggable app
++            // draws them slower than the one people install.
++            isDebuggable = false
+             isMinifyEnabled = true
++            // The same key every time, so an update installs over the last one.
++            if (releaseKeystoreFile != null) {
++                signingConfig = signingConfigs.getByName("release")
++            }
+             isShrinkResources = true
+             matchingFallbacks += listOf("release", "debug")
+             proguardFiles(
+diff --git a/app/src/dev/res/values/strings.xml b/app/src/dev/res/values/strings.xml
+index 48cf6c3..2dbcd1f 100644
+--- a/app/src/dev/res/values/strings.xml
++++ b/app/src/dev/res/values/strings.xml
+@@ -1,5 +1,5 @@
+ <resources>
+     <!-- The name on the launcher, so the build under test and the real
+          app are told apart before either is opened. -->
+-    <string name="app_name">Liseur (dev)</string>
++    <string name="app_name">Reading</string>
+ </resources>
+diff --git a/app/src/dev/res/xml/shortcuts.xml b/app/src/dev/res/xml/shortcuts.xml
+index 04db8f3..4a0f74d 100644
+--- a/app/src/dev/res/xml/shortcuts.xml
++++ b/app/src/dev/res/xml/shortcuts.xml
+@@ -7,7 +7,7 @@
+         android:shortcutLongLabel="@string/continue_reading">
+         <intent
+             android:action="com.chmouel.liseur.action.CONTINUE_READING"
+-            android:targetPackage="com.chmouel.liseur.dev"
++            android:targetPackage="com.chmouel.liseur.reading"
+             android:targetClass="com.chmouel.liseur.MainActivity" />
+     </shortcut>
+     <shortcut
+@@ -16,7 +16,7 @@
+         android:shortcutShortLabel="@string/shortcut_library">
+         <intent
+             android:action="com.chmouel.liseur.action.LIBRARY"
+-            android:targetPackage="com.chmouel.liseur.dev"
++            android:targetPackage="com.chmouel.liseur.reading"
+             android:targetClass="com.chmouel.liseur.MainActivity" />
+     </shortcut>
+     <shortcut
+@@ -26,7 +26,7 @@
+         android:shortcutLongLabel="@string/reading_stats">
+         <intent
+             android:action="com.chmouel.liseur.action.READING_STATISTICS"
+-            android:targetPackage="com.chmouel.liseur.dev"
++            android:targetPackage="com.chmouel.liseur.reading"
+             android:targetClass="com.chmouel.liseur.MainActivity" />
+     </shortcut>
+ </shortcuts>
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
+index 9cfc37a..4bdf08f 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
+@@ -59,6 +59,7 @@ import com.chmouel.liseur.data.liseursync.LiseurSyncUploadClient
+ import com.chmouel.liseur.data.liseursync.RemoteStatsCache
+ import com.chmouel.liseur.data.liseursync.RemoteStatsRefresh
+ import com.chmouel.liseur.data.liseursync.WorkResolver
++import com.chmouel.liseur.data.nearo.NearoReading
+ import com.chmouel.liseur.data.remote.AndroidLocalNetworkAccess
+ import com.chmouel.liseur.data.remote.BookUploadRepository
+ import com.chmouel.liseur.data.remote.BrowseCatalogRepository
+@@ -97,6 +98,7 @@ import com.chmouel.liseur.sync.LatestPositionSync
+ import com.chmouel.liseur.sync.LibrarySyncBackend
+ import com.chmouel.liseur.sync.LibrarySyncSwitchCoordinator
+ import com.chmouel.liseur.sync.LiveSyncConnector
++import com.chmouel.liseur.sync.NearoReadingWorker
+ import com.chmouel.liseur.sync.PositionSyncCoordinator
+ import com.chmouel.liseur.sync.PositionSyncWorker
+ import com.chmouel.liseur.sync.ReadingPositionPublisher
+@@ -108,6 +110,7 @@ import com.chmouel.liseur.translate.SavedTranslations
+ import com.chmouel.liseur.translate.TranslateFeature
+ import com.chmouel.liseur.translate.TranslateFeatureFactory
+ import com.chmouel.liseur.translate.TranslationCacheDatabase
++import com.chmouel.liseur.tts.ApiKeyStore
+ import com.chmouel.liseur.tts.ServerKeys
+ import com.chmouel.liseur.ui.eink.EInkDisplay
+ import com.chmouel.liseur.ui.eink.OnyxEInkDisplay
+@@ -520,6 +523,19 @@ class AppContainer(
+             dao = database.workIdentityDao(),
+         )
+ 
++    private val nearoKey = ApiKeyStore(context.applicationContext, "nearo-key", "liseur.nearo")
++
++    /** Sends how far each book has been read to Nearo, once a key is pasted. */
++    val nearoReading by lazy {
++        NearoReading(
++            keys = nearoKey,
++            ledgerFile = File(appContext.noBackupFilesDir, "nearo-reading.json"),
++            progress = database.readingProgressDao()::getAll,
++            book = database.bookDao()::getByUrl,
++            fileHash = { bookFingerprints.of(it)?.sha256 },
++        )
++    }
++
+     val libraryRepository =
+         LocalLibraryRepository(
+             context = context.applicationContext,
+@@ -1329,6 +1345,7 @@ class AppContainer(
+             latestSync = latestPositionSync,
+             scheduleClose = {
+                 PositionSyncWorker.pushBook(context.applicationContext, it)
++                if (nearoKey.configured.value) NearoReadingWorker.enqueue(context.applicationContext)
+                 readingTracker.bookChanged(it)
+             },
+             onError = { message, error -> Log.e("reading-position", message, error) },
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/settings/AppSettings.kt b/app/src/main/kotlin/com/chmouel/liseur/data/settings/AppSettings.kt
+index 3874f78..a796e92 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/settings/AppSettings.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/settings/AppSettings.kt
+@@ -109,7 +109,7 @@ enum class VolumeKeyMode(val id: String) {
+     }
+ 
+     companion object {
+-        val Default = ON
++        val Default = OFF
+ 
+         fun fromId(id: String?): VolumeKeyMode = entries.firstOrNull { it.id == id } ?: Default
+     }
+@@ -174,11 +174,14 @@ enum class TapZones(val id: String) {
+ object TapSideWidth {
+     const val WIDE = 0
+ 
++    /** Thirds: back, menu, forward. */
++    const val DEFAULT = 30
++
+     /** The slider's stops, narrowest first, ending on [WIDE]. */
+     val STOPS = listOf(10, 15, 20, 25, 30, 35, WIDE)
+ 
+-    /** A stored value that is not a stop reads as [WIDE]. */
+-    fun sanitize(value: Int?): Int = value?.takeIf { it in STOPS } ?: WIDE
++    /** A stored value that is not a stop reads as [DEFAULT]. */
++    fun sanitize(value: Int?): Int = value?.takeIf { it in STOPS } ?: DEFAULT
+ }
+ 
+ /**
+@@ -187,7 +190,7 @@ object TapSideWidth {
+  */
+ data class TapLayout(
+     val zones: TapZones = TapZones.Default,
+-    val sideWidth: Int = TapSideWidth.WIDE,
++    val sideWidth: Int = TapSideWidth.DEFAULT,
+ )
+ 
+ /** App-wide reader settings about the screen itself, bundled for the reader. */
+@@ -409,7 +412,7 @@ data class AppSettings(
+     val cardStamp: CardStamp? = null,
+     val volumeKeyMode: VolumeKeyMode = VolumeKeyMode.Default,
+     val tapZones: TapZones = TapZones.Default,
+-    val tapSideWidth: Int = TapSideWidth.WIDE,
++    val tapSideWidth: Int = TapSideWidth.DEFAULT,
+     val pinchToResize: Boolean = true,
+     val edgeBrightness: EdgeBrightness = EdgeBrightness.Default,
+     val readerOrientation: ReaderOrientation = ReaderOrientation.Default,
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/settings/ReaderPrefs.kt b/app/src/main/kotlin/com/chmouel/liseur/data/settings/ReaderPrefs.kt
+index 0776a77..32ba739 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/data/settings/ReaderPrefs.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/data/settings/ReaderPrefs.kt
+@@ -749,7 +749,7 @@ enum class PageTurnStyle(val id: String) {
+     ;
+ 
+     companion object {
+-        val Default = NONE
++        val Default = SLIDE
+ 
+         fun fromId(id: String?): PageTurnStyle = entries.firstOrNull { it.id == id } ?: Default
+     }
+@@ -992,7 +992,7 @@ sealed class TypographyRange(
+          */
+         val PAGE_MARGINS = Slider(min = 0.0, max = 4.0, increment = 0.25, snapsStoredValues = false)
+ 
+-        /** Top and bottom Compose margins in dp, where null keeps the 12 dp default. */
++        /** Top and bottom Compose margins in dp, where null keeps the 20 dp default. */
+         val VERTICAL_MARGINS = Slider(min = 0.0, max = 64.0, increment = 4.0)
+ 
+         val LETTER_SPACING = Slider(min = 0.0, max = 0.25, increment = 0.01)
+@@ -1173,8 +1173,8 @@ sealed interface BrightnessOverride {
+  *   size. A reader who has not chosen one gets [DEFAULT_FONT_SIZE].
+  * @param lineHeight Line height multiplier (1.0–2.0), null keeps publisher styles.
+  * @param pageMargins Page margin multiplier (0.0–4.0), null keeps publisher styles.
+- * @param topMargin Top page margin in dp (0–64), null keeps the 12 dp default.
+- * @param bottomMargin Bottom page margin in dp (0–64), null keeps the 12 dp default.
++ * @param topMargin Top page margin in dp (0–64), null keeps the 20 dp default.
++ * @param bottomMargin Bottom page margin in dp (0–64), null keeps the 20 dp default.
+  * @param syncVerticalMargins Whether top and bottom margins move together.
+  * @param brightness Screen brightness override 0.0–1.0, null follows the system.
+  * @param pageTurnStyle How a tapped page gets out of the way.
+@@ -1295,17 +1295,16 @@ data class ReaderPrefs(
+         /**
+          * Which slider position a reader who never chose a size starts on.
+          *
+-         * The publisher's own size (1.0) read too small for most people,
+-         * so the default sits a few notches above it, at about 134%. It is
+-         * one of the slider's own positions, computed the way
++         * The position closest to the publisher's own size, about 102%. It
++         * is one of the slider's own positions, computed the way
+          * `PinchResize.sizeAt` computes them, so the first pinch or drag
+          * moves one notch instead of first snapping onto the scale.
+          */
+-        const val DEFAULT_FONT_SIZE_POSITION = 7
++        const val DEFAULT_FONT_SIZE_POSITION = 4
+         const val DEFAULT_FONT_SIZE = MIN_FONT_SIZE +
+             DEFAULT_FONT_SIZE_POSITION * ((MAX_FONT_SIZE - MIN_FONT_SIZE) / (FONT_SIZE_POSITIONS - 1))
+ 
+-        const val DEFAULT_VERTICAL_MARGIN_DP = 12.0
++        const val DEFAULT_VERTICAL_MARGIN_DP = 20.0
+     }
+ }
+ 
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapper.kt b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapper.kt
+index 3883beb..b5a3e38 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapper.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapper.kt
+@@ -202,7 +202,11 @@ internal fun readingRsProperties(columnMode: ColumnMode): RsProperties = RsPrope
+     // Readium centres a 40rem body even when pageMargins asks for narrow
+     // padding. Let the paginated column fill its width so the chosen
+     // gutters also determine the visible margins in landscape.
+-    overrides = selectionOverrides + ("--RS__maxLineLength" to "none"),
++    // The base line height is what a book that asks for none gets. Readium's
++    // own works out near 1.2, which is tight, above all for Chinese.
++    overrides = selectionOverrides +
++        ("--RS__maxLineLength" to "none") +
++        ("--RS__baseLineHeight" to "1.5"),
+ )
+ 
+ /**
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderScreen.kt b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderScreen.kt
+index df6cd21..0f8ad26 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderScreen.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderScreen.kt
+@@ -7172,6 +7172,8 @@ private fun ReaderSheetHost(
+             prefs = prefs,
+             readingTheme = readingTheme,
+             readingCss = readingCss,
++            scrollMode = scrollMode,
++            onScrollModeChanged = onScrollModeChanged,
+             onFontSelected = onPrefsAction.setFont,
+             onFontSizeChanged = onPrefsAction.setFontSize,
+             onThemeSelected = onPrefsAction.setTheme,
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/reader/WideContentFit.kt b/app/src/main/kotlin/com/chmouel/liseur/reader/WideContentFit.kt
+index e7dcc4a..58582ba 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/reader/WideContentFit.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/reader/WideContentFit.kt
+@@ -19,6 +19,10 @@ import org.readium.r2.shared.ExperimentalReadiumApi
+  * a long index that merely *looks* wide because it is spread over four pages
+  * is left exactly as its author wrote it.
+  *
++ * The same stylesheet spaces the lines at one and a half until the reader
++ * chooses a spacing, whatever the book says. Readium's own setting would do
++ * it only by switching off the book's font sizes as well.
++ *
+  * Injected at runtime rather than into the resource, because Readium decides
+  * whether to link its default stylesheet by looking for `<style` in the
+  * resource: shipping one ahead of it would make an unstyled book look styled
+@@ -73,7 +77,10 @@ internal object WideContentFit {
+               "p,li,dd,dt,td,th,blockquote,figcaption{overflow-wrap:break-word}" +
+               SEL + "{table-layout:fixed !important;width:100% !important}" +
+               SEL + " td," + SEL + " th{overflow-wrap:anywhere}" +
+-              'pre[' + ATTR + '="' + tok + '"]{white-space:pre-wrap !important}';
++              'pre[' + ATTR + '="' + tok + '"]{white-space:pre-wrap !important}' +
++              ':root:not([style*="--USER__lineHeight"]) body,' +
++              ':root:not([style*="--USER__lineHeight"]) body *:not(sup):not(sub):not(rt)' +
++              '{line-height:1.5 !important}';
+             document.head.appendChild(css);
+             state.styleEl = css;
+             installed = true;
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/reader/chrome/TypographySheet.kt b/app/src/main/kotlin/com/chmouel/liseur/reader/chrome/TypographySheet.kt
+index 552d3a8..79031ac 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/reader/chrome/TypographySheet.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/reader/chrome/TypographySheet.kt
+@@ -34,9 +34,12 @@ import com.chmouel.liseur.ui.LiseurModalBottomSheet
+ import com.chmouel.liseur.ui.LocalEInk
+ import com.chmouel.liseur.ui.contentWidthCap
+ import com.chmouel.liseur.ui.reading.FixedLayoutNotice
++import com.chmouel.liseur.ui.reading.FlatChoiceRow
++import com.chmouel.liseur.ui.reading.FlatChoiceSegment
+ import com.chmouel.liseur.ui.reading.ReadingBrightnessSlider
+ import com.chmouel.liseur.ui.reading.ReadingFontDropdown
+ import com.chmouel.liseur.ui.reading.rememberFontLibrary
++import com.chmouel.liseur.ui.reading.resolveAdvancedPalette
+ import com.chmouel.liseur.ui.reading.ReadingFontSizeSlider
+ import com.chmouel.liseur.ui.reading.ReadingThemeRow
+ import com.chmouel.liseur.ui.windowWidth
+@@ -47,7 +50,7 @@ import com.chmouel.liseur.ui.windowWidth
+  *
+  * The controls themselves live in `ui/reading`, because Settings shows
+  * the same ones on a screen of its own. This sheet is the quick path to
+- * them with a book open, and adds the answer that only makes sense with
++ * them with a book open, chooses between turning pages and scrolling, and adds the answer that only makes sense with
+  * one: whether the screen stays awake for it.
+  *
+  * It is deliberately short. Everything a reader sets once, if ever, is a
+@@ -69,6 +72,8 @@ fun TypographySheet(
+     prefs: ReaderPrefs,
+     readingTheme: ReaderTheme,
+     readingCss: ReadingCss,
++    scrollMode: Boolean,
++    onScrollModeChanged: (Boolean) -> Unit,
+     onFontSelected: (ReadingFont) -> Unit,
+     onFontSizeChanged: (Double) -> Unit,
+     onThemeSelected: (ReaderThemeChoice) -> Unit,
+@@ -95,6 +100,25 @@ fun TypographySheet(
+         ) {
+             val reshapeable = readingCss.honoursAnything
+             if (!reshapeable) FixedLayoutNotice()
++            val palette = resolveAdvancedPalette(MaterialTheme.colorScheme, eInk)
++            FlatChoiceRow(palette = palette) {
++                for (scrolled in listOf(false, true)) {
++                    FlatChoiceSegment(
++                        text = stringResource(
++                            if (scrolled) {
++                                R.string.reader_advanced_layout_scrolled
++                            } else {
++                                R.string.reader_advanced_layout_paged
++                            },
++                        ),
++                        selected = scrollMode == scrolled,
++                        enabled = reshapeable,
++                        palette = palette,
++                        onClick = { onScrollModeChanged(scrolled) },
++                        modifier = Modifier.weight(1f),
++                    )
++                }
++            }
+             ReadingThemeRow(
+                 prefs = prefs,
+                 resolved = readingTheme,
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt
+index ac79413..860ba05 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/AppLanguage.kt
+@@ -21,14 +21,15 @@ enum class AppLanguage(val tag: String?, val nativeName: String?) {
+     PORTUGUESE("pt-BR", "Português (Brasil)"),
+     RUSSIAN("ru", "Русский"),
+     CHINESE_SIMPLIFIED("zh-Hans", "简体中文"),
++    CHINESE_TRADITIONAL("zh-Hant", "繁體中文"),
+     ;
+ 
+     companion object {
+         /**
+          * The entry a stored or platform tag stands for. Regions are ignored
+-         * (`fr-CA` is French), and Chinese only counts when it would load the
+-         * simplified strings: an explicit Hans script, or no script with a
+-         * region that writes simplified. Anything else follows the phone.
++         * (`fr-CA` is French), except in Chinese, where they decide the script
++         * when the tag does not name one: a region that writes simplified, or
++         * none at all, is simplified and any other is traditional.
+          */
+         fun fromTag(tag: String?): AppLanguage {
+             if (tag.isNullOrBlank()) return SYSTEM
+@@ -36,7 +37,7 @@ enum class AppLanguage(val tag: String?, val nativeName: String?) {
+             if (locale.language == "zh") {
+                 val simplified = locale.script == "Hans" ||
+                     (locale.script.isEmpty() && locale.country in SIMPLIFIED_REGIONS)
+-                return if (simplified) CHINESE_SIMPLIFIED else SYSTEM
++                return if (simplified) CHINESE_SIMPLIFIED else CHINESE_TRADITIONAL
+             }
+             return entries.firstOrNull {
+                 it.tag != null && Locale.forLanguageTag(it.tag).language == locale.language
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt
+index 03fa9a5..678c250 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt
+@@ -392,6 +392,8 @@ fun SettingsScreen(
+                         },
+                         modifier = Modifier.settingsAnchor(SettingsEntries.ServerAccount),
+                     )
++                    RowDivider()
++                    NearoSettingsEntry(Modifier.settingsAnchor(SettingsEntries.Nearo))
+                 }
+ 
+                 SettingsGroup(stringResource(R.string.settings_intelligence)) {
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt
+index f05103b..254a407 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt
+@@ -91,6 +91,9 @@ object SettingsEntries {
+         "server_account", Route.Settings, R.string.server_account, R.string.settings_account_search_summary,
+         R.string.settings_library,
+     )
++    val Nearo = entry(
++        "nearo", Route.Settings, R.string.nearo_title, R.string.nearo_not_connected, R.string.settings_library,
++    )
+     val Translation = entry(
+         "translation", Route.Settings, R.string.translation_settings_title, section = R.string.settings_intelligence,
+     )
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/settings/AppSettingsRepositoryTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/settings/AppSettingsRepositoryTest.kt
+index f0bb098..7542820 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/data/settings/AppSettingsRepositoryTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/data/settings/AppSettingsRepositoryTest.kt
+@@ -235,9 +235,9 @@ class AppSettingsRepositoryTest {
+     }
+ 
+     @Test
+-    fun `volume key mode is on by default`() = runTest {
+-        assertEquals(VolumeKeyMode.ON, AppSettings().volumeKeyMode)
+-        assertEquals(VolumeKeyMode.ON, AppSettingsRepository(store()).settings.first().volumeKeyMode)
++    fun `volume key mode is off by default`() = runTest {
++        assertEquals(VolumeKeyMode.OFF, AppSettings().volumeKeyMode)
++        assertEquals(VolumeKeyMode.OFF, AppSettingsRepository(store()).settings.first().volumeKeyMode)
+     }
+ 
+     @Test
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/settings/PageTurnStyleTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/settings/PageTurnStyleTest.kt
+index f55721e..09df287 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/data/settings/PageTurnStyleTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/data/settings/PageTurnStyleTest.kt
+@@ -17,14 +17,14 @@ class PageTurnStyleTest {
+     }
+ 
+     @Test
+-    fun `a name from nowhere is the instant turn`() {
+-        assertEquals(PageTurnStyle.NONE, PageTurnStyle.fromId(null))
+-        assertEquals(PageTurnStyle.NONE, PageTurnStyle.fromId("flip"))
++    fun `a name from nowhere is the slide`() {
++        assertEquals(PageTurnStyle.SLIDE, PageTurnStyle.fromId(null))
++        assertEquals(PageTurnStyle.SLIDE, PageTurnStyle.fromId("flip"))
+     }
+ 
+     @Test
+-    fun `a store without a page turn preference defaults to an instant turn`() {
+-        assertEquals(PageTurnStyle.NONE, pageTurnStyleFrom(stored = null, legacyAnimation = null))
++    fun `a store without a page turn preference defaults to the slide`() {
++        assertEquals(PageTurnStyle.SLIDE, pageTurnStyleFrom(stored = null, legacyAnimation = null))
+     }
+ 
+     @Test
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/settings/TapZonesTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/settings/TapZonesTest.kt
+index 349135e..972eb02 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/data/settings/TapZonesTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/data/settings/TapZonesTest.kt
+@@ -39,10 +39,10 @@ class TapZonesTest {
+     }
+ 
+     @Test
+-    fun `a stored side width that is not a stop reads as the original layout`() {
+-        assertEquals(TapSideWidth.WIDE, TapSideWidth.sanitize(null))
+-        assertEquals(TapSideWidth.WIDE, TapSideWidth.sanitize(17))
+-        assertEquals(TapSideWidth.WIDE, TapSideWidth.sanitize(-5))
++    fun `a stored side width that is not a stop reads as the default`() {
++        assertEquals(TapSideWidth.DEFAULT, TapSideWidth.sanitize(null))
++        assertEquals(TapSideWidth.DEFAULT, TapSideWidth.sanitize(17))
++        assertEquals(TapSideWidth.DEFAULT, TapSideWidth.sanitize(-5))
+         assertEquals(15, TapSideWidth.sanitize(15))
+     }
+ }
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/settings/TypographyRangeTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/settings/TypographyRangeTest.kt
+index 6bf3adb..fa13bb1 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/data/settings/TypographyRangeTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/data/settings/TypographyRangeTest.kt
+@@ -99,9 +99,9 @@ class TypographyRangeTest {
+     fun `tying vertical margins together keeps equal values and averages the rest`() {
+         assertEquals(24.0 to 24.0, syncedVerticalMargins(24.0, 24.0))
+         assertEquals(32.0 to 32.0, syncedVerticalMargins(20.0, 44.0))
+-        // An unset side counts as the 12 dp default: (12 + 36) / 2.
+-        assertEquals(24.0 to 24.0, syncedVerticalMargins(null, 36.0))
+-        assertEquals(24.0 to 24.0, syncedVerticalMargins(36.0, null))
++        // An unset side counts as the 20 dp default: (20 + 36) / 2.
++        assertEquals(28.0 to 28.0, syncedVerticalMargins(null, 36.0))
++        assertEquals(28.0 to 28.0, syncedVerticalMargins(36.0, null))
+         assertEquals(null to null, syncedVerticalMargins(null, null))
+     }
+ 
+@@ -109,10 +109,10 @@ class TypographyRangeTest {
+     fun `vertical page margins are the padding in a paged book and none in a scrolled one`() {
+         val css = ReadingCss.Default
+         assertEquals(20.0 to 36.0, verticalPageMargins(false, css, 20.0, 36.0))
+-        assertEquals(12.0 to 36.0, verticalPageMargins(false, css, null, 36.0))
++        assertEquals(20.0 to 36.0, verticalPageMargins(false, css, null, 36.0))
+         assertNull(verticalPageMargins(true, css, 20.0, 36.0))
+         // A book that cannot be reshaped holds the default whatever is stored.
+-        assertEquals(12.0 to 12.0, verticalPageMargins(false, ReadingCss.Unsupported, 20.0, 36.0))
++        assertEquals(20.0 to 20.0, verticalPageMargins(false, ReadingCss.Unsupported, 24.0, 36.0))
+     }
+ 
+     @Test
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/data/settings/VolumeKeyModeTest.kt b/app/src/test/kotlin/com/chmouel/liseur/data/settings/VolumeKeyModeTest.kt
+index aded4cd..2a7fd6b 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/data/settings/VolumeKeyModeTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/data/settings/VolumeKeyModeTest.kt
+@@ -14,10 +14,10 @@ class VolumeKeyModeTest {
+     }
+ 
+     @Test
+-    fun `an unknown id uses the existing forward-first behavior`() {
+-        assertEquals(VolumeKeyMode.ON, VolumeKeyMode.Default)
+-        assertEquals(VolumeKeyMode.ON, VolumeKeyMode.fromId(null))
+-        assertEquals(VolumeKeyMode.ON, VolumeKeyMode.fromId("sideways"))
++    fun `an unknown id leaves the keys to the volume`() {
++        assertEquals(VolumeKeyMode.OFF, VolumeKeyMode.Default)
++        assertEquals(VolumeKeyMode.OFF, VolumeKeyMode.fromId(null))
++        assertEquals(VolumeKeyMode.OFF, VolumeKeyMode.fromId("sideways"))
+     }
+ 
+     @Test
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapperTest.kt b/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapperTest.kt
+index 7b6d1eb..a154caf 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapperTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPreferencesMapperTest.kt
+@@ -424,6 +424,13 @@ class ReaderPreferencesMapperTest {
+         }
+     }
+ 
++    @Test
++    fun `a book that sets no line height gets one and a half`() {
++        for (columns in ColumnMode.entries) {
++            assertEquals("1.5", readingRsProperties(columns).overrides["--RS__baseLineHeight"])
++        }
++    }
++
+     @Test
+     fun `two columns still ask for a width they can fit in`() {
+         // The column count alone is a ceiling: Readium's default 45em
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/reader/WideContentFitTest.kt b/app/src/test/kotlin/com/chmouel/liseur/reader/WideContentFitTest.kt
+index 7cd25c0..3c286f0 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/reader/WideContentFitTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/reader/WideContentFitTest.kt
+@@ -52,6 +52,14 @@ class WideContentFitTest {
+         assertTrue(WideContentFit.SCRIPT.contains("overflow-wrap:anywhere"))
+     }
+ 
++    @Test
++    fun `the default line spacing yields to the reader's own`() {
++        WideContentFit.SCRIPT.lineSequence()
++            .filter { it.contains(" body") }
++            .forEach { assertTrue(it, it.contains(":not([style*=\"--USER__lineHeight\"])")) }
++        assertTrue(WideContentFit.SCRIPT.contains("line-height:1.5 !important"))
++    }
++
+     @Test
+     fun `the marker is owned by a per-document token, not a guessable name`() {
+         assertTrue(WideContentFit.SCRIPT.contains("state.token"))
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/ui/launch/ShortcutResourcesTest.kt b/app/src/test/kotlin/com/chmouel/liseur/ui/launch/ShortcutResourcesTest.kt
+index e7e6d70..86aba20 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/ui/launch/ShortcutResourcesTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/ui/launch/ShortcutResourcesTest.kt
+@@ -21,7 +21,7 @@ class ShortcutResourcesTest {
+         val context = ApplicationProvider.getApplicationContext<Context>()
+         for ((tag, label) in mapOf(
+             "en" to "Library", "fr" to "Bibliothèque", "es" to "Biblioteca",
+-            "ru" to "Библиотека", "it" to "Biblioteca", "de" to "Bibliothek", "zh-Hans" to "书库",
++            "ru" to "Библиотека", "it" to "Biblioteca", "de" to "Bibliothek", "zh-Hans" to "书库", "zh-Hant" to "書庫",
+             "cs" to "Knihovna", "pt" to "Biblioteca",
+         )) {
+             val configuration = Configuration(context.resources.configuration).apply {
+diff --git a/app/src/test/kotlin/com/chmouel/liseur/ui/settings/AppLanguageTest.kt b/app/src/test/kotlin/com/chmouel/liseur/ui/settings/AppLanguageTest.kt
+index 8456945..e4fc763 100644
+--- a/app/src/test/kotlin/com/chmouel/liseur/ui/settings/AppLanguageTest.kt
++++ b/app/src/test/kotlin/com/chmouel/liseur/ui/settings/AppLanguageTest.kt
+@@ -33,12 +33,12 @@ class AppLanguageTest {
+     }
+ 
+     @Test
+-    fun `chinese counts only when it loads the simplified strings`() {
++    fun `chinese follows the script, or the region when there is none`() {
+         assertEquals(AppLanguage.CHINESE_SIMPLIFIED, AppLanguage.fromTag("zh-Hans-CN"))
+         assertEquals(AppLanguage.CHINESE_SIMPLIFIED, AppLanguage.fromTag("zh-CN"))
+         assertEquals(AppLanguage.CHINESE_SIMPLIFIED, AppLanguage.fromTag("zh"))
+-        assertEquals(AppLanguage.SYSTEM, AppLanguage.fromTag("zh-Hant"))
+-        assertEquals(AppLanguage.SYSTEM, AppLanguage.fromTag("zh-TW"))
++        assertEquals(AppLanguage.CHINESE_TRADITIONAL, AppLanguage.fromTag("zh-Hant"))
++        assertEquals(AppLanguage.CHINESE_TRADITIONAL, AppLanguage.fromTag("zh-TW"))
+     }
+ 
+     @Test

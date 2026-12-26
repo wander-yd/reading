@@ -1,0 +1,75 @@
+# Android reader
+
+[Liseur](https://github.com/chmouel/liseur) (MIT, see `LICENSE-liseur`) at the
+commit in `UPSTREAM`, with our changes on top:
+
+- `patches/`: code changes. The app installs as "Reading"
+  (`com.chmouel.liseur.reading`), beside the official Liseur. Traditional
+  Chinese is one of the app languages, and the reading defaults follow Lithium:
+  pages slide in 200 ms, tapping the left 30% goes back and the right 30%
+  forward, volume keys leave pages alone, text is about 100% with a 20 dp
+  margin on every side, and lines are spaced at 1.5 until the reader picks a
+  spacing. The "Aa" sheet switches between turning pages and scrolling.
+- `overlay/`: files copied over the checkout: the Traditional Chinese strings,
+  the code that sends reading progress to Nearo (`data/nearo/`), and the MOBI
+  converter (`data/mobi/`). Regenerate the translated files except
+  `nearo.xml`, `mobi.xml` and `lithium.xml` with `tools/make_zh_hant.py` after
+  moving `UPSTREAM`.
+
+A MOBI or AZW3 file without DRM, added by hand, opened from another app or found
+in a watched folder, is converted to an EPUB inside the app (`data/mobi/`, which
+follows foliate-js, see `LICENSE-foliate-js`). The original is not changed or
+kept. The EPUB carries the
+MOBI's KOReader fingerprint, so a KOReader sync server sees the same book as a
+Kindle that has the MOBI. Only the percentage is synced for these books and for EPUBs
+without an exact place, such as those in watched folders. `progress` is empty
+then: KOReader before #16611 (merged 2026-12-24, so v2026.07.2 too) goes to the
+first page instead. The test books are made by `tools/make_mobi_fixtures.py`.
+
+Nothing is written to a watched folder for a MOBI, and the app does not offer to
+delete one. Syncthing's `.stversions` is skipped. When a file goes from the
+folder, a book that was opened or marked leaves the shelf but keeps its reading
+and notes, and is back when the file is, also elsewhere in the folder. It is
+listed under hidden books until then. A new version of a MOBI at the same place
+with the same title and author keeps the entry.
+
+Nearo is off until a reading key is pasted in Settings. After that, leaving a
+book sends `PUT {"books": [{id, title, author, percent, lastRead, finished}]}`
+with the key as a bearer token, for reading done since the key was pasted. The
+address is `NearoTarget.DEFAULT_URL`; pasting `<address> <key>` uses another
+one, which must be https unless it is on the local network. The key is kept
+encrypted on the phone and never belongs in this repository.
+
+Settings > Library > Import progress from Lithium reads a `.libak` backup
+(`data/library/LithiumBackup.kt`). A book is matched by the MD5 of its file and
+goes to the chapter and place Lithium left it at, dated when Lithium last opened
+it. Reading done later in this app is kept. Highlights and bookmarks are not
+imported.
+
+The app leaves its progress in every watched folder, as
+`.reading/progress-<id>.json` (`data/library/ProgressFile.kt`), for the Reading
+Log plugin on the computer the folder is synced with. It holds title, author,
+MD5 of the file, percent, chapter file, date and whether the book is finished,
+and is rewritten when a book is left or the app starts, if something changed.
+Hidden books are not in it. A MOBI that is in no watched folder has no
+MD5, because its original is not kept.
+
+The `Android reader` workflow builds the APK, runs Liseur's unit tests, and
+opens a book on an emulator and sends its progress to a stand-in server. The APK
+is signed with the key in the `ANDROID_KEYSTORE` and
+`ANDROID_KEYSTORE_PASSWORD` secrets, so each version installs over the last one.
+
+## Releases
+
+A push to a `claude/` branch or the default branch that passes all three jobs is
+published by `tools/publish.sh` as the pre-release `0.0.N`, with `N` = 1000 +
+the workflow run number. The five newest are kept. A commit that does not
+contain the last released one is not published, so merge that tag (with a merge
+commit, not a squash) before building further work.
+
+On the phone, add `https://github.com/wander-yd/reading` to
+[Obtainium](https://github.com/ImranR98/Obtainium) with "Include prereleases"
+on. The plugin's releases have no APK, so Obtainium passes over them. BRAT
+takes the highest version number, so it stays on the plugin while app versions
+are `0.0.x`.
+

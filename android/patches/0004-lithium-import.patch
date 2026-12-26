@@ -1,0 +1,68 @@
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
+index 4bdf08f..5c684ba 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/AppContainer.kt
+@@ -37,6 +37,7 @@ import com.chmouel.liseur.data.library.BookFingerprintStore
+ import com.chmouel.liseur.data.library.BookRemoval
+ import com.chmouel.liseur.data.library.CompanionBackupRepository
+ import com.chmouel.liseur.data.library.FinishedState
++import com.chmouel.liseur.data.library.LithiumImport
+ import com.chmouel.liseur.data.library.LocalLibraryRepository
+ import com.chmouel.liseur.data.library.ReadingPositionBackupRepository
+ import com.chmouel.liseur.data.library.ReadingSessionManager
+@@ -629,6 +630,27 @@ class AppContainer(
+         )
+     }
+ 
++    /** Brings reading places over from a Lithium backup. */
++    val lithiumImport by lazy {
++        LithiumImport(
++            context = appContext,
++            bookDao = database.bookDao(),
++            progressDao = database.readingProgressDao(),
++            finishedState = finishedState,
++            open = { book ->
++                book.openableUri()?.let { AbsoluteUrl(it) }
++                    ?.let { assetRetriever.retrieve(it).getOrNull() }
++                    ?.let { asset ->
++                        publicationOpener.open(asset, allowUserInteraction = false).getOrElse {
++                            asset.close()
++                            null
++                        }
++                    }
++            },
++            inTransaction = { work -> database.withTransaction { work() } },
++        )
++    }
++
+     val settingsBackup =
+         SettingsBackupRepository(
+             context = context.applicationContext,
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt
+index 678c250..b6aecfd 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/SettingsScreen.kt
+@@ -394,6 +394,8 @@ fun SettingsScreen(
+                     )
+                     RowDivider()
+                     NearoSettingsEntry(Modifier.settingsAnchor(SettingsEntries.Nearo))
++                    RowDivider()
++                    LithiumImportEntry(Modifier.settingsAnchor(SettingsEntries.LithiumImport))
+                 }
+ 
+                 SettingsGroup(stringResource(R.string.settings_intelligence)) {
+diff --git a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt
+index 254a407..a2a8519 100644
+--- a/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt
++++ b/app/src/main/kotlin/com/chmouel/liseur/ui/settings/search/SettingsIndex.kt
+@@ -94,6 +94,10 @@ object SettingsEntries {
+     val Nearo = entry(
+         "nearo", Route.Settings, R.string.nearo_title, R.string.nearo_not_connected, R.string.settings_library,
+     )
++    val LithiumImport = entry(
++        "lithium_import", Route.Settings, R.string.lithium_import, R.string.lithium_import_detail,
++        R.string.settings_library,
++    )
+     val Translation = entry(
+         "translation", Route.Settings, R.string.translation_settings_title, section = R.string.settings_intelligence,
+     )
