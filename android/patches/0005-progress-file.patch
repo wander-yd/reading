@@ -81,7 +81,7 @@ index 66cf8a8..b65e2aa 100644
          syncWhenBroughtToTheFore()
      }
 diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
-index 1c8cba5..381e6ba 100644
+index 1c8cba5..f821ba4 100644
 --- a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
 +++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
 @@ -10,6 +10,7 @@ import com.chmouel.liseur.data.remote.isHtmlBookResponse
@@ -92,7 +92,7 @@ index 1c8cba5..381e6ba 100644
  import okio.buffer
  import okio.source
  import android.os.Build
-@@ -129,6 +130,30 @@ class LocalLibraryRepository(
+@@ -129,6 +130,34 @@ class LocalLibraryRepository(
  
      private val watchedMobis by lazy { WatchedMobis(File(context.noBackupFilesDir, "watched-mobis.json")) }
  
@@ -100,30 +100,34 @@ index 1c8cba5..381e6ba 100644
 +     * The file [book] was made from: its own, or the MOBI in a watched folder
 +     * it was converted from. Null when that is not known or not there.
 +     */
-+    fun original(book: Book): InputStream? {
++    suspend fun original(book: Book): InputStream? {
 +        val file = book.openableUri()?.let(Uri::parse) ?: return null
 +        val stream = context.contentResolver.openInputStream(file) ?: return null
 +        if (file.scheme != "file" || stream.use(MobiToEpub::sourcePartialMd5) == null) {
 +            return context.contentResolver.openInputStream(file)
 +        }
-+        val tree = book.source?.let(Uri::parse) ?: return null
-+        return watchedMobis.documentsOf(book.url).firstNotNullOfOrNull { identity ->
++        // Not only the folder it came from: a MOBI added by hand can be in one too.
++        val trees = folderDao.getAll().map { Uri.parse(it.url) }
++        for (identity in watchedMobis.documentsOf(book.url)) {
 +            val (authority, id) = identity.split('\u0000', limit = 2)
-+            if (authority != tree.authority) return@firstNotNullOfOrNull null
-+            try {
-+                context.contentResolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id))
-+            } catch (_: IOException) {
-+                null
-+            } catch (_: SecurityException) {
-+                null
++            for (tree in trees.filter { it.authority == authority }) {
++                try {
++                    val document = DocumentsContract.buildDocumentUriUsingTree(tree, id)
++                    context.contentResolver.openInputStream(document)?.let { return it }
++                } catch (_: IOException) {
++                    // Gone, or in another folder.
++                } catch (_: SecurityException) {
++                    // In another folder.
++                }
 +            }
 +        }
++        return null
 +    }
 +
      /**
       * Starts watching a folder.
       *
-@@ -1453,8 +1478,9 @@ class LocalLibraryRepository(
+@@ -1453,8 +1482,9 @@ class LocalLibraryRepository(
                      val mime = if (mimeCol >= 0) it.getString(mimeCol) else null
                      val isMobi = mime in MOBI_MIME_TYPES || name.substringAfterLast('.').lowercase(Locale.ROOT) in MOBI_EXTENSIONS
                      when {

@@ -365,6 +365,8 @@ libak = stored_zip([("data", b"".join(
 (out / "lithium.libak").write_bytes(libak)
 adb("push", str(out / "lithium.epub"), f"{FOLDER}/lithium.epub")
 adb("push", str(out / "lithium.libak"), "/sdcard/Download/lithium.libak")
+# The MOBI that was read above, now in the folder too.
+adb("push", str(FIXTURES / "gbk.mobi"), f"{FOLDER}/sub/two.mobi")
 restart()
 wait_shelf({"LithiumTest": True}, "24-lithium-shelf")
 
@@ -397,8 +399,8 @@ for expected in ("已搬過來：1 本", "LithiumTest", "書庫裡沒有的書�
         raise SystemExit(f"the import does not say {expected}: {[n.get('text') for n in nodes() if n.get('text')]}")
 tap_text("關閉")
 before = len(received)
-tap_text("書庫")
-time.sleep(3)
+# Not by its label, which is also a heading in the settings.
+launch("com.chmouel.liseur.action.LIBRARY")
 tap_text("LithiumTest")
 time.sleep(10)
 labels = {n.get("text") for n in nodes()}
@@ -431,10 +433,9 @@ if len(names) != 1 or not re.fullmatch(r"progress-[0-9a-f-]{36}\.json", names[0]
 from_lithium = in_file["LithiumTest"]
 if from_lithium["md5"] != hashlib.md5(epub).hexdigest() or from_lithium.get("href") != "OEBPS/c3.xhtml":
     raise SystemExit(f"the book is described wrongly: {from_lithium}")
-on_device = {line.split()[0] for line in adb("shell", f"find {FOLDER} -type f -exec md5sum {{}} +").splitlines()}
-mobis_in_file = [book for book in listed["books"] if book["md5"] in on_device and "href" not in book]
-if not mobis_in_file:
-    raise SystemExit("no MOBI of the watched folder is in the progress file with the MD5 of its file")
+mobi = in_file.get("测试书", {})
+if mobi.get("md5") != hashlib.md5((FIXTURES / "gbk.mobi").read_bytes()).hexdigest() or "href" in mobi:
+    raise SystemExit(f"the MOBI is described wrongly: {mobi}")
 
 check_crash()
 if len(set(pages)) < 3:

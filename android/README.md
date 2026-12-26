@@ -51,8 +51,8 @@ The app leaves its progress in every watched folder, as
 Log plugin on the computer the folder is synced with. It holds title, author,
 MD5 of the file, percent, chapter file, date and whether the book is finished,
 and is rewritten when a book is left or the app starts, if something changed.
-Hidden books are not in it. A MOBI added by hand has no MD5, because its
-original is not kept.
+Hidden books are not in it. A MOBI that is in no watched folder has no
+MD5, because its original is not kept.
 
 The `Android reader` workflow builds the APK, runs Liseur's unit tests, and
 opens a book on an emulator and sends its progress to a stand-in server. The APK
