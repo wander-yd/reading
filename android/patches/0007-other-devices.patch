@@ -74,7 +74,7 @@ index 0f8ad26..6ca9a04 100644
          companion?.let { lookups ->
              navigatorNow?.let { nav ->
 diff --git a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderViewModel.kt b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderViewModel.kt
-index 9b96c53..a3526d6 100644
+index 9b96c53..740debf 100644
 --- a/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderViewModel.kt
 +++ b/app/src/main/kotlin/com/chmouel/liseur/reader/ReaderViewModel.kt
 @@ -63,6 +63,8 @@ import com.chmouel.liseur.data.db.ReadingProgress
@@ -103,7 +103,7 @@ index 9b96c53..a3526d6 100644
      ) {
          internal suspend fun resolve(bookId: String, coordinator: PositionSyncCoordinator): ResolveOutcome? {
              val preview = preview ?: return null
-@@ -1146,6 +1151,66 @@ class ReaderViewModel(
+@@ -1146,6 +1151,70 @@ class ReaderViewModel(
          }
      }
  
@@ -118,7 +118,11 @@ index 9b96c53..a3526d6 100644
 +        val positions = positionsFor(publication)
 +        val target = place.locate(publication, positions) ?: return
 +        val before = progressDao.get(bookId)?.takeIf { it.hasSavedPlace }
-+        if (!devices.take(bookId, place, target) || before == null) return
++        if (!devices.take(bookId, place, target)) {
++            offerOtherDeviceWhenReady = true
++            return
++        }
++        if (before == null) return
 +        val local = runCatching { Locator.fromJSON(JSONObject(before.locatorJson)) }.getOrNull()
 +        if (local != null && positions.resolve(local)?.position == positions.resolve(target)?.position) return
 +        this@ReaderViewModel.publication = publication
@@ -170,18 +174,21 @@ index 9b96c53..a3526d6 100644
      /** Puts the question away, leaving the server's answer on disk for later. */
      fun dismissBookSync() {
          if (_bookSync.value is BookSync.BookOrbitChoice) {
-@@ -1290,6 +1355,10 @@ class ReaderViewModel(
+@@ -1290,6 +1359,13 @@ class ReaderViewModel(
      private var jumpBackTimer: Job? = null
      private var catchUpChecking = false
      private var catchUpDeclined: Double? = null
 +    private var otherDeviceChecking = false
++
++    /** The book was still open in another reader, so its place could only be offered. */
++    private var offerOtherDeviceWhenReady = false
 +
 +    /** The date of the place of another device that was turned down. */
 +    private var otherDeviceDeclined: String? = null
      private var bookOrbitCatchUpChecking = false
      private var bookOrbitWatch: Job? = null
  
-@@ -1639,6 +1708,7 @@ class ReaderViewModel(
+@@ -1639,6 +1715,7 @@ class ReaderViewModel(
              // up on above is not waited for a second time, or the bound
              // over it would mean nothing.
              settlePreservedConflict(publication, abandonedRun = !syncFinished)
@@ -189,7 +196,7 @@ index 9b96c53..a3526d6 100644
  
              val stored = progressDao.get(bookId)
              speed = ReadingSpeedEstimator(
-@@ -1835,7 +1905,9 @@ class ReaderViewModel(
+@@ -1835,7 +1912,9 @@ class ReaderViewModel(
              // so going to it on purpose must still save it. If a fresh
              // book's server place could not be verified, keep the start
              // of the book as the baseline so opening alone does not save 0%.
@@ -200,7 +207,15 @@ index 9b96c53..a3526d6 100644
              val primaryAuthors = primaryEpubAuthors(publication)
              if (primaryAuthors != null) library.refreshAuthor(bookId, primaryAuthors, publication)
              library.markOpened(bookId)
-@@ -2298,6 +2370,7 @@ class ReaderViewModel(
+@@ -1863,6 +1942,7 @@ class ReaderViewModel(
+             lastLocator?.let { _progress.value = progressAt(it) }
+             (lastLocator ?: publication.readingOrder.firstOrNull()?.let { publication.locatorFromLink(it) })
+                 ?.let { placeShown(it, false) }
++            if (offerOtherDeviceWhenReady) maybeOfferOtherDevice()
+             viewModelScope.launch {
+                 focusReadingController.state
+                     .map { state -> state?.locator?.let(positions::resolve)?.progression }
+@@ -2298,6 +2378,7 @@ class ReaderViewModel(
          sessions.onResumed()
          maybeOfferCatchUp()
          maybeOfferBookOrbitCatchUp()
@@ -208,7 +223,7 @@ index 9b96c53..a3526d6 100644
      }
  
      /**
-@@ -2359,6 +2432,14 @@ class ReaderViewModel(
+@@ -2359,6 +2440,14 @@ class ReaderViewModel(
              return
          }
          val acceptedGeneration = readingGeneration
@@ -223,7 +238,7 @@ index 9b96c53..a3526d6 100644
          viewModelScope.launch {
              if (!positionPublisher.flush(bookId) || readingGeneration != acceptedGeneration) return@launch
              val outcome = offer.resolve(bookId, positionSync)
-@@ -2379,6 +2460,10 @@ class ReaderViewModel(
+@@ -2379,6 +2468,10 @@ class ReaderViewModel(
              declineBookOrbitCatchUp(it)
              return
          }
@@ -234,7 +249,7 @@ index 9b96c53..a3526d6 100644
          catchUpDeclined = offer?.progression
      }
  
-@@ -3862,6 +3947,7 @@ class ReaderViewModel(
+@@ -3862,6 +3955,7 @@ class ReaderViewModel(
                      pausedListening = container.pausedListening,
                      listening = listening,
                      pendingRemotePull = container.audioStorage::pendingRemotePull,
@@ -243,7 +258,7 @@ index 9b96c53..a3526d6 100644
              }
          }
 diff --git a/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPositionPersistenceTest.kt b/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPositionPersistenceTest.kt
-index c00bf8e..73fc660 100644
+index c00bf8e..446e3df 100644
 --- a/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPositionPersistenceTest.kt
 +++ b/app/src/test/kotlin/com/chmouel/liseur/reader/ReaderPositionPersistenceTest.kt
 @@ -10,6 +10,7 @@ import com.chmouel.liseur.R
@@ -263,7 +278,7 @@ index c00bf8e..73fc660 100644
  import kotlinx.coroutines.withTimeout
  import kotlinx.coroutines.withTimeoutOrNull
  import kotlinx.coroutines.yield
-@@ -241,6 +244,70 @@ class ReaderPositionPersistenceTest {
+@@ -241,6 +244,79 @@ class ReaderPositionPersistenceTest {
              assertEquals(dao.get(url)!!.positionRevision, latePull.openingAudioPull?.adopted)
              models.clear()
  
@@ -281,7 +296,7 @@ index c00bf8e..73fc660 100644
 +                ownId = { "own" }, md5 = { "m" }, bookDao = container.database.bookDao(), progressDao = dao,
 +                finishedState = container.finishedState, stateFile = File(context.cacheDir, "other-devices.json"),
 +            )
-+            fun newBook() = ReaderViewModel(
++            fun newBook(key: String = "reader") = ReaderViewModel(
 +                bookUrl = requireNotNull(AbsoluteUrl(newUrl)), bookId = newUrl,
 +                assetRetriever = container.assetRetriever, publicationOpener = container.publicationOpener,
 +                progressDao = dao, bookDao = container.database.bookDao(),
@@ -293,7 +308,7 @@ index c00bf8e..73fc660 100644
 +                downloads = container.bookDownloads, seriesExtras = container.seriesExtras,
 +                remoteAccount = container.remoteAccount, userFonts = container.userFonts,
 +                sessionManager = container.readingSessions, otherDevices = others,
-+            ).also { models.put("reader", it) }
++            ).also { models.put(key, it) }
 +            val fresh = newBook()
 +            assertNull(fresh.ready().initialLocator)
 +            fresh.onReaderResumed()
@@ -318,6 +333,15 @@ index c00bf8e..73fc660 100644
 +            assertEquals(0.4, requireNotNull(Locator.fromJSON(JSONObject(dao.get(newUrl)!!.locatorJson))).locations.progression!!, 0.000001)
 +            fresh.acceptCatchUp(offer)
 +            withTimeout(15_000) { while (fresh.lastLocator?.href?.toString() != "two.xhtml") delay(10) }
++            assertEquals("two.xhtml", JSONObject(dao.get(newUrl)!!.locatorJson).getString("href"))
++
++            // Opened once more on top of the reader that has it: offered there too.
++            Thread.sleep(5)
++            readElsewhere("one.xhtml", 0.2)
++            val second = newBook("second")
++            second.onReaderResumed()
++            assertEquals("two.xhtml", second.ready().initialLocator!!.href.toString())
++            withTimeout(15_000) { second.catchUp.filterNotNull().first() }
 +            assertEquals("two.xhtml", JSONObject(dao.get(newUrl)!!.locatorJson).getString("href"))
 +            models.clear()
 +            assertTrue(publisher.flush(newUrl))

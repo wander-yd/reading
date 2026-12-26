@@ -583,11 +583,13 @@ print("after another device:", json.dumps(progress_file()["LithiumTest"]))
 open_book("LithiumTest")
 adb("shell", "input", "tap", str(width * 9 // 10), str(height // 2))
 time.sleep(3)
+shot("28-turned")
 # Read later elsewhere while it is open here: offered, not taken.
 read = leave_other_device("c4.xhtml", 0.5, 87)
 adb("shell", "input", "keyevent", "KEYCODE_HOME")
 time.sleep(3)
-# As the launcher does: the task comes back as it was.
+# As the launcher does. This task was started by another intent, so the library
+# comes up on top and reopens the book while the first reader still has it.
 adb("shell", "am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
     "-f", "0x10200000", "-n", f"{PACKAGE}/com.chmouel.liseur.MainActivity")
 time.sleep(8)
@@ -595,6 +597,10 @@ shot("29-offered")
 print("on screen:", [n.get("text") for n in nodes() if n.get("text")][:20])
 wait_progress(lambda books: books["LithiumTest"].get("href") == "OEBPS/c1.xhtml", "the open book was moved")
 if not any("繼續" in n.get("text", "") for n in nodes()):
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(10)
+    print("read elsewhere:", read, "here:", json.dumps(progress_file()["LithiumTest"]))
+    print(adb("shell", "dumpsys activity activities | grep -E 'Hist|ResumedActivity' || true"))
     raise SystemExit("the place of the other device is not offered")
 adb("shell", "input", "keyevent", "KEYCODE_BACK")
 time.sleep(3)
