@@ -51,8 +51,8 @@ The app leaves its progress in every watched folder, as
 Log plugin on the computer the folder is synced with. It holds title, author,
 MD5 of the file, percent, chapter file, date and whether the book is finished,
 and is rewritten when a book is left or the app starts, if something changed.
-Hidden books are not in it. A MOBI added by hand has no MD5, because its
-original is not kept.
+Hidden books are not in it. A MOBI that is in no watched folder has no
+MD5, because its original is not kept.
 
 Highlights and notes go both ways between the app and KOReader through the
 watched folders (`data/koreader/`). Beside `Book.mobi` KOReader keeps
