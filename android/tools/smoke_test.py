@@ -94,6 +94,10 @@ width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[
 adb("install", "-r", apk)
 adb("shell", "cmd", "locale", "set-app-locales", PACKAGE, "--locales", "zh-Hant-TW")
 adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
+# On a new emulator Play services restarts itself some time after the start, and
+# Android then ends every app that took a font from it, with the book open.
+adb("shell", "pm", "disable-user", "--user", "0", "com.google.android.gms")
+time.sleep(5)
 adb("logcat", "-c")
 adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/com.chmouel.liseur.MainActivity")
 time.sleep(8)
