@@ -88,6 +88,8 @@ class KoreaderHighlights(
     private val original: suspend (Book) -> InputStream?,
     /** The book opened, or null when it cannot be. Closed here. */
     private val open: suspend (Book) -> Publication?,
+    /** What this install calls itself, so that two of them do not take each other's import files for their own. */
+    private val device: suspend () -> String,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
@@ -268,11 +270,15 @@ class KoreaderHighlights(
         return item
     }
 
-    /** Makes the import file hold [items] and nothing else, unless it is KOReader's own export. */
+    /**
+     * Makes the import file hold [items] and nothing else, unless it is
+     * KOReader's own export or from this app on another device. Those marks go
+     * first: once KOReader has taken them in, the file is gone and it is our turn.
+     */
     private suspend fun leave(file: KoreaderFile, items: List<Map<*, *>>) {
-        val content = if (items.isEmpty()) null else KoreaderSidecar.importFile(items)
+        val content = if (items.isEmpty()) null else KoreaderSidecar.importFile(items, device())
         val present = file.import?.let { bytes(it) }
-        if (present != null && !KoreaderSidecar.isOurs(present)) {
+        if (present != null && !KoreaderSidecar.isOurs(present, device(), items)) {
             if (content != null) Log.i(TAG, "Another device's marks are waiting in ${file.import.uri}")
             return
         }

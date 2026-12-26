@@ -100,6 +100,7 @@ class KoreaderHighlightsTest {
                 assets.retrieve(AbsoluteUrl(book.openableUri()!!)!!).getOrNull()
                     ?.let { opener.open(it, allowUserInteraction = false).getOrNull() }
             },
+            device = { "phone" },
             zone = { ZoneOffset.ofHours(8) },
             now = { Instant.parse("2026-12-26T04:00:00Z").toEpochMilli() + writes * 1000 },
         )
@@ -261,6 +262,31 @@ class KoreaderHighlightsTest {
 
         assertEquals(before, marks())
         assertNotNull(highlights.report.value.singleOrNull())
+    }
+
+    @Test
+    fun `marks another device left for KOReader stay until it has them`() = runTest {
+        val mobi = fixture("mobi6.mobi")
+        put("b/a.mobi", mobi)
+        put("b/a.sdr/metadata.mobi.lua", sidecar(mobi))
+        val others = String(KoreaderSidecar.importFile(listOf(mapOf("text" to "平板畫的", "pos0" to "x", "pos1" to "y")), "tablet"))
+        put(IMPORT, file(others))
+        scan()
+        assertEquals(others, files.getValue(IMPORT).first.readText())
+
+        val nodes = KoreaderBook.nodes(mobi)
+        mark(nodes[30].text.substring(3, 30))
+        scan()
+        assertEquals(others, files.getValue(IMPORT).first.readText())
+        assertEquals(1, highlights.report.value.single().waiting)
+
+        // KOReader takes them in; then it is our turn.
+        delete(IMPORT)
+        put("b/a.sdr/metadata.mobi.lua", sidecar(mobi, Mark(4, 6, 20)), time = 2)
+        scan()
+        val left = LuaData.read(files.getValue(IMPORT).first.readBytes())
+        assertEquals("reading-app-phone", left["device_id"])
+        assertEquals(1, (left["annotations"] as Map<*, *>).size)
     }
 
     @Test

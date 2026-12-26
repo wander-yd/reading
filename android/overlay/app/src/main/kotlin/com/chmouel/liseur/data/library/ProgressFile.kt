@@ -32,7 +32,8 @@ import org.json.JSONObject
 /**
  * Leaves how far each book has been read in the watched folders, as
  * `.reading/progress-<id>.json`, for the Obsidian plugin on the computer
- * the folder is synced with.
+ * the folder is synced with, and for the other devices that read from it
+ * ([OtherDevices]).
  *
  * Each install writes a file of its own, so two devices sharing the folder
  * never write the same one. Hidden books are left out, and no text of a
@@ -47,8 +48,24 @@ class ProgressFile(
     /** The file a book was made from: itself, or the MOBI it was converted from. Null when that is not here. */
     private val original: suspend (Book) -> InputStream?,
     private val write: suspend (folder: String, name: String, content: ByteArray) -> Unit,
+    /** What to call this device, for people. */
+    private val device: String? = null,
 ) {
     private val lock = Mutex()
+
+    /** What this install calls itself in the names of its files. */
+    suspend fun id(): String = lock.withLock {
+        withContext(Dispatchers.IO) {
+            val known = stateFile.exists()
+            readState().also { if (!known) writeState(it) }.getString(ID)
+        }
+    }
+
+    /** The MD5 of the file [book] was made from, or null when that is not here. */
+    suspend fun md5(book: Book): String? = withContext(Dispatchers.IO) {
+        // Without the lock: a run that goes through the whole library must not hold up a book.
+        hash(book, readState())?.optString(MD5)?.ifEmpty { null }
+    }
 
     /** Writes the file where it is out of date. False when a folder could not be written. */
     suspend fun update(): Boolean = lock.withLock {
@@ -67,6 +84,7 @@ class ProgressFile(
             val content = JSONObject()
                 .put("format", "reading-app-progress")
                 .put("version", 1)
+                .put("device", device)
                 .put("books", JSONArray(books))
                 .toString()
             val written = state.optJSONObject(WRITTEN) ?: JSONObject()
@@ -107,11 +125,18 @@ class ProgressFile(
             .put("md5", hash?.optString(MD5)?.ifEmpty { null } ?: JSONObject.NULL)
             .put("title", title)
             .put("author", book.displayAuthor?.ifBlank { null } ?: JSONObject.NULL)
+            // The percent again, for a book that has no place in a chapter the other device knows.
+            .put("fraction", (row.totalProgression ?: 0.0).coerceIn(0.0, 1.0))
             .put("percent", ((row.totalProgression ?: 0.0) * 100).toInt().coerceIn(0, 100))
             .put("lastRead", Instant.ofEpochMilli(row.lastRead).toString())
             .put("finished", status == ReadingStatus.FINISHED)
-        if (hash?.optBoolean(MOBI) == false) placeInChapter(row)?.let { (href, progression) ->
-            described.put("href", href).put("progression", progression)
+        placeInChapter(row)?.let { (href, progression) ->
+            when (hash?.optBoolean(MOBI)) {
+                false -> described.put("href", href).put("progression", progression)
+                // The chapters are those of the EPUB made here, which only this app has.
+                true -> described.put("converted", JSONObject().put("href", href).put("progression", progression))
+                null -> Unit
+            }
         }
         return described
     }
@@ -195,6 +220,33 @@ internal fun md5(input: InputStream): String {
         digest.update(buffer, 0, read)
     }
     return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** The progress files in the `.reading` directory of the watched folder [tree], by name. */
+internal fun progressFilesIn(context: Context, tree: String): Map<String, ByteArray> {
+    val resolver = context.contentResolver
+    val treeUri = Uri.parse(tree)
+
+    fun children(parent: String): List<Pair<String, String>> {
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parent)
+        val cursor = resolver.query(uri, columns, null, null, null) ?: throw IOException("The folder did not answer")
+        return cursor.use { generateSequence { if (it.moveToNext()) it.getString(0) to it.getString(1).orEmpty() else null }.toList() }
+    }
+
+    val directory = children(DocumentsContract.getTreeDocumentId(treeUri))
+        .firstOrNull { (_, name) -> name == ProgressFile.DIRECTORY } ?: return emptyMap()
+    val files = mutableMapOf<String, ByteArray>()
+    for ((id, name) in children(directory.first)) {
+        if (!name.startsWith("progress-") || !name.endsWith(".json")) continue
+        try {
+            resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(treeUri, id))?.use { files[name] = it.readBytes() }
+        } catch (e: IOException) {
+            // Being replaced by the sync program just now. It is read again next time.
+            Log.i("progress-file", "Could not read $name", e)
+        }
+    }
+    return files
 }
 
 /** Writes [content] as [name] in the `.reading` directory of the watched folder [tree], over what was there. */

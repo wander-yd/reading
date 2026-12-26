@@ -56,17 +56,30 @@ internal object KoreaderSidecar {
      * Without a time for the whole file it removes nothing: with one, it drops
      * every older mark of its own that is not in the file.
      */
-    fun importFile(items: List<Map<*, *>>): ByteArray = LuaData.write(
+    fun importFile(items: List<Map<*, *>>, device: String): ByteArray = LuaData.write(
         linkedMapOf(
             "annotations" to items.withIndex().associate { (index, item) -> index + 1 to item },
             "datetime" to "",
-            "device_id" to DEVICE,
+            "device_id" to "$DEVICE-$device",
         ),
     )
 
-    /** Whether this app made the import file [bytes], rather than KOReader on some device. */
-    fun isOurs(bytes: ByteArray): Boolean = try {
-        LuaData.read(bytes)["device_id"] == DEVICE
+    /**
+     * Whether the app on [device] made the import file [bytes], rather than
+     * KOReader or this app on some other device. Until 0.0.1030 the app did not
+     * say on which: such a file is this one's when it has nothing but [items].
+     */
+    fun isOurs(bytes: ByteArray, device: String, items: List<Map<*, *>>): Boolean = try {
+        val file = LuaData.read(bytes)
+        when (file["device_id"]) {
+            "$DEVICE-$device" -> true
+            DEVICE -> {
+                val places = items.map { it["pos0"] to it["pos1"] }.toSet()
+                val left = (file["annotations"] as? Map<*, *>).orEmpty().values
+                left.all { it is Map<*, *> && (it["pos0"] to it["pos1"]) in places }
+            }
+            else -> false
+        }
     } catch (_: LuaDataException) {
         false
     }

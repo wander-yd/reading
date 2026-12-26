@@ -51,8 +51,20 @@ The app leaves its progress in every watched folder, as
 Log plugin on the computer the folder is synced with. It holds title, author,
 MD5 of the file, percent, chapter file, date and whether the book is finished,
 and is rewritten when a book is left or the app starts, if something changed.
+"fraction" is the percent unrounded. "converted" is the place in a MOBI's
+converted EPUB, which only this app can use.
 Hidden books are not in it. A MOBI that is in no watched folder has no
 MD5, because its original is not kept.
+
+The other devices that share the folder leave files of their own there, and
+`data/library/OtherDevices.kt` reads them. When a book is opened that was read
+later on another device, it opens at that place, with the way back to this
+device's own. The latest reading wins, not the furthest, and a place taken over
+keeps the date it was read on. If the book is open here meanwhile, the place is
+only offered when the app comes to the front. A book is matched by the MD5 of its
+file. The place is the chapter file and the share of it, or else the share of the
+whole book. A book opened for the first time has no place until a page is turned:
+otherwise its start page would be the latest reading.
 
 Highlights and notes go both ways between the app and KOReader through the
 watched folders (`data/koreader/`). Beside `Book.mobi` KOReader keeps
@@ -66,8 +78,9 @@ not in the book exactly once, is left out and listed in Settings > Library.
 Marks made in the app go into `Book.sdr/Book.mobi.annotations.lua`, which
 KOReader merges and deletes when it opens the book. The app writes it only where
 KOReader has a metadata file, and not over an export of KOReader, which has the
-same name ("Export annotations on book closing" should stay off). A mark goes
-over once: deleted on one side it stays on the other. A changed note or colour
+same name ("Export annotations on book closing" should stay off). With several
+phones or tablets, each waits until KOReader has taken in the file of the other.
+A mark goes over once: deleted on one side it stays on the other. A changed note or colour
 follows, unless both sides changed it.
 
 The `.nodes` files in `src/test/resources/koreader/` are the output of crengine

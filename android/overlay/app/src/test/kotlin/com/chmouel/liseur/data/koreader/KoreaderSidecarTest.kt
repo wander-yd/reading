@@ -42,15 +42,27 @@ class KoreaderSidecarTest {
     fun `an import file is read back as it was written`() {
         val item = mapOf("note" to "一\n\"二\"\\\t\u0001三", "pageno" to 12.0, "ratio" to 0.25, "text_edited" to true)
 
-        val file = KoreaderSidecar.importFile(listOf(item, mapOf("text" to "四")))
+        val file = KoreaderSidecar.importFile(listOf(item, mapOf("text" to "四")), "phone")
 
-        assertTrue(KoreaderSidecar.isOurs(file))
+        assertTrue(KoreaderSidecar.isOurs(file, "phone", emptyList()))
+        assertTrue(!KoreaderSidecar.isOurs(file, "tablet", listOf(item)))
         val read = LuaData.read(file)
         assertEquals(mapOf(1L to item, 2L to mapOf("text" to "四")), read["annotations"])
         assertEquals("", read["datetime"])
         assertEquals("2026-12-26 10:05:09", KoreaderMark.datetime(1_798_250_709_000, ZoneId.of("Asia/Kuala_Lumpur")))
-        assertTrue(!KoreaderSidecar.isOurs("return {}".toByteArray()))
-        assertTrue(!KoreaderSidecar.isOurs("return {".toByteArray()))
+        assertTrue(!KoreaderSidecar.isOurs("return {}".toByteArray(), "phone", emptyList()))
+        assertTrue(!KoreaderSidecar.isOurs("return {".toByteArray(), "phone", emptyList()))
+    }
+
+    @Test
+    fun `a file of the app that does not say from which device is ours when all its marks are`() {
+        fun item(place: String) = mapOf("pos0" to place, "pos1" to "$place.9")
+        val file = LuaData.write(
+            linkedMapOf("annotations" to mapOf(1 to item("a"), 2 to item("b")), "datetime" to "", "device_id" to "reading-app"),
+        )
+        assertTrue(KoreaderSidecar.isOurs(file, "phone", listOf(item("b"), item("a"), item("c"))))
+        assertTrue(!KoreaderSidecar.isOurs(file, "phone", listOf(item("a"))))
+        assertTrue(!KoreaderSidecar.isOurs(file, "phone", emptyList()))
     }
 
     @Test
