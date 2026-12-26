@@ -50,6 +50,27 @@ export function localDate(ms: number): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 }
 
+/** Maps the MD5 of each EPUB to its path. */
+export async function indexEpubs(paths: string[], oldCache: HashCache, warnings: string[]) {
+  const cache: HashCache = {};
+  const epubs = new Map<string, string>();
+  for (const path of paths) {
+    try {
+      const { size, mtimeMs: mtime } = await stat(path);
+      let known = oldCache[path];
+      if (!known || known.size !== size || known.mtime !== mtime) {
+        const md5 = createHash("md5").update(await readFile(path)).digest("hex");
+        known = { size, mtime, md5 };
+      }
+      cache[path] = known;
+      epubs.set(known.md5, path);
+    } catch (error) {
+      warnings.push(`讀不了 ${path}：${(error as Error).message}`);
+    }
+  }
+  return { epubs, cache };
+}
+
 export async function collect(backupDir: string, epubDir: string, oldCache: HashCache): Promise<Collected> {
   const warnings: string[] = [];
 
@@ -68,22 +89,7 @@ export async function collect(backupDir: string, epubDir: string, oldCache: Hash
   if (!readable) throw new Error(warnings.join("\n"));
   const books = latestByHash(states);
 
-  const cache: HashCache = {};
-  const epubs = new Map<string, string>();
-  for (const path of await findFiles(epubDir, ".epub")) {
-    try {
-      const { size, mtimeMs: mtime } = await stat(path);
-      let known = oldCache[path];
-      if (!known || known.size !== size || known.mtime !== mtime) {
-        const md5 = createHash("md5").update(await readFile(path)).digest("hex");
-        known = { size, mtime, md5 };
-      }
-      cache[path] = known;
-      epubs.set(known.md5, path);
-    } catch (error) {
-      warnings.push(`讀不了 ${path}：${(error as Error).message}`);
-    }
-  }
+  const { epubs, cache } = await indexEpubs(await findFiles(epubDir, ".epub"), oldCache, warnings);
 
   const entries: TimedEntry[] = [];
   let unmatched = 0;

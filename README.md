@@ -1,8 +1,9 @@
 # Reading Log
 
 Obsidian 外掛（只支援桌面版）。它讀 [Lithium](https://play.google.com/store/apps/details?id=com.faultexception.reader)
-的 `.libak` 備份、[KOReader](https://koreader.rocks/) 的進度檔和你的 EPUB 檔，把每本書的進度和最後閱讀日期寫成一篇筆記裡的表格。
-兩個 app 可以只用一個，也可以一起用。外掛不連網，也不會改動備份、進度檔和書。
+的 `.libak` 備份、[KOReader](https://koreader.rocks/) 的進度檔、Reading App（本 repo 的 `android/`）的進度檔和你的 EPUB 檔，
+也記下你在 Obsidian 裡看的 PDF，把每本書的進度和最後閱讀日期寫成一篇筆記裡的表格。
+來源可以只用一個，也可以一起用。外掛不連網，也不會改動備份、進度檔和書。
 
 ## 安裝
 
@@ -11,6 +12,17 @@ Obsidian 外掛（只支援桌面版）。它讀 [Lithium](https://play.google.c
 
 手動安裝：從最新的 release 下載 `manifest.json` 和 `main.js`，放進 vault 的
 `.obsidian/plugins/reading-log/`。
+
+## 使用 Reading App
+
+1. 用 Syncthing 把手機上放書的資料夾和電腦同步，兩邊都要能傳送和接收。
+2. 在外掛設定的「Reading App 資料夾」填電腦上的那個資料夾。
+
+App 把進度寫在 `.reading/progress-*.json`。需要支援這個功能的 App 版本。
+
+## 看 PDF
+
+在 Obsidian 打開 PDF，停留超過一分鐘就會記下。進度是看到最遠的那一頁。不想記可以在設定關掉。
 
 ## 使用 Lithium
 
@@ -28,9 +40,11 @@ KOReader 把每本書的進度放在書旁邊的 `.sdr` 資料夾。在外掛設
 - Kindle：用 USB 接上電腦，填它的 `documents`，例如 `D:\documents`。接上後約一分鐘會自動更新；拔掉後紀錄會保留。
 - 手機或平板：把放書的資料夾（連同 `.sdr`）同步到電腦，填電腦上的那個資料夾。
 
-同一個檔案在 Lithium 和 KOReader 都讀過時，用最後讀的那一邊。PDF 等其他格式也會記錄。
+PDF 等其他格式也會記錄。
 
 ## 紀錄檔
+
+同一個檔案在幾個地方都讀過時，用最後讀的那一邊。
 
 | 欄位 | 內容 |
 | --- | --- |

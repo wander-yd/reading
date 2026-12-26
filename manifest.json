@@ -1,9 +1,9 @@
 {
   "id": "reading-log",
   "name": "Reading Log",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "minAppVersion": "1.4.0",
-  "description": "從 Lithium 備份、KOReader 和 EPUB 自動記錄閱讀進度與最後閱讀日期。",
+  "description": "自動記錄 Reading App、Lithium、KOReader 和 Obsidian PDF 的閱讀進度與最後閱讀日期。",
   "author": "wander-yd",
   "isDesktopOnly": true
 }
