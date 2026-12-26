@@ -324,7 +324,7 @@ def marked_pixels():
     """How much of the screen has the yellow of a highlight."""
     data = adb("exec-out", "screencap", binary=True)
     pixels = data[len(data) - width * height * 4:]
-    return sum(r > 200 and g > 170 and b < 190 and r - b > 50
+    return sum(r > 220 and g > 200 and r - b > 35 and r - g < 40
                for r, g, b in zip(pixels[::4], pixels[1::4], pixels[2::4]))
 
 
