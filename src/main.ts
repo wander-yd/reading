@@ -339,7 +339,7 @@ class ReadingLogSettingTab extends PluginSettingTab {
  
     new Setting(this.containerEl)
       .setName("記錄 Obsidian 裡看的 PDF")
-      .setDesc("內建檢視器開著超過一分鐘才記；Forma 看過的都記。進度是看到最遠的那一頁。")
+      .setDesc("內建檢視器開著超過一分鐘才記；Forma 裡翻過頁的都記。進度是看到最遠的那一頁。")
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.recordPdfs).onChange(async (value) => {
           this.plugin.settings.recordPdfs = value;
