@@ -116,7 +116,7 @@ index 5637b86f..bd6398f5 100644
              },
              onError = { message, error -> Log.e("reading-position", message, error) },
 diff --git a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
-index 381e6ba1..d4b367f9 100644
+index f821ba41..b15c99de 100644
 --- a/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
 +++ b/app/src/main/kotlin/com/chmouel/liseur/data/library/LocalLibraryRepository.kt
 @@ -8,6 +8,8 @@ import android.net.Uri
@@ -137,7 +137,7 @@ index 381e6ba1..d4b367f9 100644
  ) {
      // A sample comes from an https address; a redirect to plain http is refused, not followed.
      private val sampleDownloader by lazy {
-@@ -1080,8 +1084,31 @@ class LocalLibraryRepository(
+@@ -1084,8 +1088,31 @@ class LocalLibraryRepository(
              shelve(treeUri, scanned.files, prune = scanned.complete)
          }
          conversionLock.withLock { shelveMobis(treeUri, scanned) }
@@ -169,7 +169,7 @@ index 381e6ba1..d4b367f9 100644
      private suspend fun isWatched(treeUri: Uri): Boolean = folderDao.getAll().any { it.url == treeUri.toString() }
  
      /**
-@@ -1393,7 +1420,21 @@ class LocalLibraryRepository(
+@@ -1397,7 +1424,21 @@ class LocalLibraryRepository(
       * queried. The files are still the files; only the *absence* of a
       * file becomes unsafe to act on.
       */
@@ -192,7 +192,7 @@ index 381e6ba1..d4b367f9 100644
  
      /**
       * Walks a folder with one query per directory, or null when the
-@@ -1427,9 +1468,11 @@ class LocalLibraryRepository(
+@@ -1431,9 +1472,11 @@ class LocalLibraryRepository(
          )
          val found = mutableListOf<ScannedBook>()
          val mobis = mutableListOf<ScannedBook>()
@@ -205,7 +205,7 @@ index 381e6ba1..d4b367f9 100644
              val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
              val cursor = runCatching {
                  context.contentResolver.query(children, projection, null, null, null)
-@@ -1444,6 +1487,9 @@ class LocalLibraryRepository(
+@@ -1448,6 +1491,9 @@ class LocalLibraryRepository(
                  complete = false
                  return
              }
@@ -215,7 +215,7 @@ index 381e6ba1..d4b367f9 100644
              cursor.use {
                  // A provider that is still fetching hands back what it
                  // has so far and says so in the cursor's extras, and one
-@@ -1477,27 +1523,38 @@ class LocalLibraryRepository(
+@@ -1481,27 +1527,38 @@ class LocalLibraryRepository(
                      val name = if (nameCol >= 0) it.getString(nameCol).orEmpty() else ""
                      val mime = if (mimeCol >= 0) it.getString(mimeCol) else null
                      val isMobi = mime in MOBI_MIME_TYPES || name.substringAfterLast('.').lowercase(Locale.ROOT) in MOBI_EXTENSIONS
@@ -266,7 +266,7 @@ index 381e6ba1..d4b367f9 100644
          }
  
          val rootId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }
-@@ -1508,7 +1565,7 @@ class LocalLibraryRepository(
+@@ -1512,7 +1569,7 @@ class LocalLibraryRepository(
          // Nothing came back and something refused: the folder did not
          // open, which is not the same as it being empty.
          if (!complete && found.isEmpty() && mobis.isEmpty()) return null

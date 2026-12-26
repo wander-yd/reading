@@ -329,6 +329,8 @@ def marked_pixels():
 
 
 before = len(received)
+# The settings have a heading of the same name as the shelf's tab.
+launch("com.chmouel.liseur.action.LIBRARY")
 tap_text("書庫")
 time.sleep(3)
 tap_text("測試書")
