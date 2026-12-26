@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="koreader_highlights">Highlights shared with KOReader</string>
+    <string name="koreader_highlights_none">None yet. They go over by themselves in the watched folders</string>
+    <string name="koreader_highlights_counts">From KOReader: %1$d. Sent there: %2$d. Waiting: %3$d</string>
+    <string name="koreader_highlights_counts_skipped">From KOReader: %1$d. Sent there: %2$d. Waiting: %3$d. Not found: %4$d</string>
+    <string name="koreader_highlights_how">Highlights and notes go both ways between this app and KOReader (on a Kindle, for example) for the books in the watched folders. KOReader has to have opened a book once, and takes over what is waiting when it next opens it. A highlight deleted on one side stays on the other.</string>
+    <string name="koreader_highlights_skipped">Not found in the book on the other side, so left out: %1$d</string>
+</resources>
