@@ -27,7 +27,10 @@ MOBIS = [
 
 
 def adb(*args, binary=False):
-    result = subprocess.run(["adb", *args], check=True, capture_output=True, timeout=300)
+    result = subprocess.run(["adb", *args], capture_output=True, timeout=300)
+    if result.returncode:
+        print(f"adb {args} failed:", (result.stdout + result.stderr).decode("utf-8", "replace")[-2000:])
+        result.check_returncode()
     return result.stdout if binary else result.stdout.decode("utf-8", "replace")
 
 
@@ -92,6 +95,14 @@ out.mkdir(parents=True, exist_ok=True)
 width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
 
 adb("install", "-r", apk)
+# On a new emulator Play services restarts itself some time after the start, and
+# Android then ends every app that uses its fonts, with the book open.
+adb("root")
+adb("wait-for-device")
+adb("shell", "pm", "disable", "com.google.android.gms/com.google.android.gms.fonts.provider.FontsProvider")
+adb("unroot")
+time.sleep(3)
+adb("wait-for-device")
 adb("shell", "cmd", "locale", "set-app-locales", PACKAGE, "--locales", "zh-Hant-TW")
 adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
 adb("logcat", "-c")
